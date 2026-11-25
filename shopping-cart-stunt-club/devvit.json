@@ -1,0 +1,19 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "cart-stunt-club",
+  "permissions": {
+    "redis": true,
+    "reddit": { "enable": true, "scope": "user", "asUser": ["SUBSCRIBE_TO_SUBREDDIT"] }
+  },
+  "post": {
+    "dir": "dist/client",
+    "entrypoints": {
+      "default": { "entry": "preview.html", "height": "regular" },
+      "stunt": { "entry": "game.html" }
+    }
+  },
+  "server": { "dir": "dist/server", "entry": "index.cjs" },
+  "menu": {
+    "items": [{ "label": "Create Stunt Club hub", "location": "subreddit", "forUserType": "moderator", "endpoint": "/internal/hub" }]
+  }
+}

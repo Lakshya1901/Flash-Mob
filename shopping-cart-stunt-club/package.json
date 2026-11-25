@@ -1,0 +1,38 @@
+{
+  "name": "shopping-cart-stunt-club",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json",
+    "test": "node --import tsx --test test/*.test.ts",
+    "preview": "node --import tsx scripts/local.ts",
+    "e2e": "node --import tsx scripts/browser.ts",
+    "verify:manifest": "node scripts/manifest.mjs",
+    "playtest": "devvit playtest",
+    "upload": "devvit upload",
+    "test:redis": "vitest run test/devvit/redis.test.ts",
+    "release": "npm run build && npm run verify:manifest && node scripts/release.mjs"
+  },
+  "dependencies": {
+    "@devvit/web": "0.15.6",
+    "@hono/node-server": "2.1.6",
+    "hono": "4.13.17"
+  },
+  "devDependencies": {
+    "@devvit/start": "0.15.6",
+    "@devvit/test": "0.15.6",
+    "@types/node": "24.19.2",
+    "ajv": "8.20.0",
+    "devvit": "0.15.6",
+    "playwright-core": "1.61.1",
+    "tsx": "4.21.0",
+    "typescript": "6.0.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
+  }
+}
