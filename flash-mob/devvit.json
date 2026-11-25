@@ -1,0 +1,29 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "flash-mob-daily",
+  "permissions": {
+    "redis": true,
+    "reddit": { "enable": true, "scope": "user", "asUser": ["SUBSCRIBE_TO_SUBREDDIT"] }
+  },
+  "post": {
+    "dir": "dist/client",
+    "entrypoints": {
+      "default": { "entry": "preview.html", "height": "regular" },
+      "viewfinder": { "entry": "game.html" }
+    }
+  },
+  "server": { "dir": "dist/server", "entry": "index.cjs" },
+  "menu": {
+    "items": [{ "label": "Create Flash Mob hub", "location": "subreddit", "forUserType": "moderator", "endpoint": "/internal/hub" }]
+  },
+  "scheduler": {
+    "tasks": { "close-edition": { "endpoint": "/internal/close-edition", "cron": "*/10 * * * *" } }
+  },
+  "triggers": { "onCommentDelete": "/internal/eligibility", "onCommentUpdate": "/internal/eligibility", "onModAction": "/internal/eligibility" },
+  "settings": {
+    "subreddit": {
+      "flairTemplate": { "type": "string", "label": "Pulitzer Paparazzi flair template ID" },
+      "overwriteFlair": { "type": "boolean", "label": "Replace an existing user flair", "defaultValue": false }
+    }
+  }
+}

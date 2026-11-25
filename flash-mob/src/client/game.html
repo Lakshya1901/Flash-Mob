@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4ead2">
+  <title>Flash Mob · Viewfinder</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body class="game">
+  <main class="shell">
+    <header class="mast">
+      <div><span class="eyebrow">THE AFTER-DARK WIRE</span><h1>Flash Mob<span>.</span></h1></div>
+      <div class="mast-right">
+        <span id="issue" class="eyebrow">DAILY EDITION</span>
+        <button type="button" class="archive-tab" id="archive-top">Archive <span class="icon-arrow" aria-hidden="true"></span></button>
+      </div>
+    </header>
+    <section id="play" aria-label="Viewfinder">
+      <div class="camera" id="camera" data-stage="loading">
+        <div class="assignment-bar">
+          <div><span class="eyebrow" id="shot-number">Assignment 01 / 03</span><h2 id="assignment">Catch the bouquet thief</h2></div>
+          <time id="timer">0:12.0</time>
+        </div>
+        <div class="aperture" id="aperture" aria-label="Drag to pan the viewfinder">
+          <canvas class="world" width="720" height="570" aria-label="Live photograph"></canvas>
+          <div class="framelines" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="focus-target" id="focus" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+          <div class="scene-label"><span class="record-dot"></span><span id="venue">THE BALLROOM</span><span id="lens-label">FWD</span></div>
+          <span class="cue" id="cue" hidden></span>
+          <span class="lock-badge" id="lock-label" hidden><i></i> Focus locked</span>
+          <article class="ready-card" id="ready">
+            <span class="eyebrow" id="mode-label">Today’s roll</span>
+            <h3 id="ready-title">On assignment</h3>
+            <p id="ready-instructions">Drag to pan. Shoot when the focus locks.</p>
+            <button class="button red" id="start">Loading viewfinder…</button>
+          </article>
+          <div class="print-card" id="print" hidden>
+            <div id="developing"></div>
+            <p id="print-caption"></p>
+            <button class="button red" id="advance">Next assignment <span aria-hidden="true">→</span></button>
+          </div>
+          <div class="shutter-bloom" aria-hidden="true"></div>
+        </div>
+        <div class="control-deck">
+          <div class="aux">
+            <button class="dial" id="flash" aria-label="Arm flash" aria-pressed="false"><span class="bolt" aria-hidden="true">ϟ</span><small>Flash</small></button>
+            <button class="dial" id="mute" aria-label="Mute audio" aria-pressed="false"><span aria-hidden="true">♪</span><small>Sound</small></button>
+          </div>
+          <div class="shutter-wrap">
+            <button class="shutter" id="shutter" aria-label="Take photo"><span></span></button>
+            <span class="eyebrow">Shutter</span>
+          </div>
+          <div class="aux aux-end">
+            <button class="dial" id="flip" aria-label="Flip lens" aria-pressed="false"><span aria-hidden="true">↻</span><small>Flip</small></button>
+            <button class="dial" id="pause" aria-label="Pause"><span class="icon-pause" aria-hidden="true"></span><small>Pause</small></button>
+          </div>
+        </div>
+      </div>
+      <div class="film-strip">
+        <div><span class="eyebrow">Film roll</span><strong id="film-count">0 of 3</strong></div>
+        <div class="mini-slots" id="mini-slots" aria-hidden="true"></div>
+        <button class="text-button" id="film" type="button">Inspect <span class="icon-arrow" aria-hidden="true"></span></button>
+      </div>
+      <p id="tip" class="hint"><span>Drag to pan</span><b>·</b><span>Arrows / Space</span><b>·</b><span>F for flash</span></p>
+    </section>
+    <section class="contact" id="contact" aria-labelledby="result-heading" hidden>
+      <div class="result-head">
+        <div><span class="eyebrow" id="result-mode">The evening edition</span><h2 id="result-heading">Contact sheet</h2></div>
+        <div class="tally"><strong id="result-score">0</strong><span>/300</span><b id="grade">–</b></div>
+      </div>
+      <div class="frames" id="frames" aria-label="Choose your favorite exposure"></div>
+      <article class="story-card">
+        <div><span class="eyebrow" id="photo-meta">Selected exposure</span><h3 id="result-title"></h3><p id="caption"></p></div>
+        <button class="text-button photo-detail" id="inspect-favorite" aria-label="Inspect selected exposure"><span class="icon-arrow" aria-hidden="true"></span></button>
+      </article>
+      <dl class="stats" id="stats">
+        <div><dt>Timing</dt><dd id="timing">—</dd></div>
+        <div><dt>Framing</dt><dd id="framing">—</dd></div>
+        <div><dt>Streak</dt><dd id="streak">—</dd></div>
+        <div><dt>Percentile</dt><dd id="percentile">—</dd></div>
+      </dl>
+      <p id="save-state" class="save-state" role="status"></p>
+      <button class="button red publish" id="publish">Publish Scoop to Comments <span class="icon-arrow" aria-hidden="true"></span></button>
+      <nav class="result-nav" aria-label="More actions">
+        <button class="text-button" id="practice">Practice</button>
+        <button class="text-button" id="board">Standings</button>
+        <button class="text-button" id="join">Join</button>
+      </nav>
+    </section>
+    <dialog id="modal" aria-labelledby="dialog-title">
+      <div class="dialog-header"><h2 id="dialog-title"></h2><button id="close-dialog" aria-label="Close dialog">×</button></div>
+      <div id="dialog-body"></div>
+    </dialog>
+    <p class="visually-hidden" id="announcement" role="status"></p>
+  </main>
+  <script type="module" src="./game.ts"></script>
+</body>
+</html>

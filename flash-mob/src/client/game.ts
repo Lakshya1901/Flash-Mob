@@ -1,0 +1,635 @@
+import { navigateTo, showForm } from '@devvit/web/client';
+import { caption, clamp, dayAt, edition, evaluate, fps, gags, grade, replay, venues,
+  type Camera, type Command, type Edition, type Exposure, type InputKind } from '../shared/roll.ts';
+import type { BoardRow, Bootstrap, Mode, Published, Run, Score } from '../shared/contracts.ts';
+import { clearLocal, el, errorMessage, isLocal, loadDesk, readLocal, request, RequestError, writeLocal } from './api.ts';
+import { loadArt, paint, reprint, targetX, width, type Art } from './scene.ts';
+import { Sound } from './sound.ts';
+
+const button = (id: string) => el<HTMLButtonElement>(id);
+const world = document.querySelector<HTMLCanvasElement>('.world')!;
+const camera = el('camera');
+const aperture = el('aperture');
+const modal = el<HTMLDialogElement>('modal');
+const dialogBody = el('dialog-body');
+const sound = new Sound();
+type Stage = 'loading' | 'ready' | 'active' | 'print' | 'result';
+type Desk = Pick<Bootstrap, 'edition' | 'archive' | 'signedIn' | 'identity' | 'subreddit' | 'streak' | 'standing' | 'run'>;
+type SavedRoll = { run: Run; standing?: Score; streak?: number };
+
+let stage: Stage = 'loading';
+let desk: Desk;
+let deck: Edition;
+let art: Art;
+let mode: Mode;
+let run: Run | undefined;
+let standing: Score | undefined;
+let shots: Exposure[] = [];
+let prints: HTMLCanvasElement[] = [];
+let commands: Command[] = [];
+let lastFrame: Camera;
+let tick = 0;
+let aim = 0;
+let flash = false;
+let reverse = false;
+let previousTime = 0;
+let carry = 0;
+let activeKey = '';
+let drag: { id: number; x: number; aim: number } | undefined;
+let favorite = 0;
+let blocked = false;
+let saving: Promise<void> | undefined;
+let acknowledged = false;
+let saveMessage = '';
+let joined = false;
+let firstUse = !readLocal<boolean>('camera-hint');
+
+const set = (id: string, text: string) => { el(id).textContent = text; };
+const hidden = (id: string, yes: boolean) => { el(id).hidden = yes; };
+const dayKey = (day: string) => 'outbox:' + desk.identity + ':' + day;
+const deskKey = 'desk';
+const issueName = () => 'ED. ' + String(deck.number).padStart(2, '0') + ' · ' + deck.day.slice(5).replace('-', '/');
+
+function copyPhoto(source: HTMLCanvasElement) {
+  const clone = document.createElement('canvas');
+  clone.width = source.width;
+  clone.height = source.height;
+  clone.className = 'photo';
+  clone.getContext('2d', { alpha: false })!.drawImage(source, 0, 0);
+  return clone;
+}
+
+function meaningful() {
+  sound.unlock();
+  if (firstUse) {
+    firstUse = false;
+    writeLocal('camera-hint', true);
+    hidden('tip', true);
+    camera.classList.remove('first-pan');
+  }
+}
+
+function mark(stageName: Stage) {
+  stage = stageName;
+  camera.dataset.stage = stage;
+  hidden('play', stage === 'result');
+  hidden('contact', stage !== 'result');
+  hidden('ready', stage !== 'ready' && stage !== 'loading');
+  hidden('print', stage !== 'print');
+  hidden('tip', !firstUse || stage !== 'active');
+  camera.classList.toggle('first-pan', firstUse && stage === 'active');
+  if (stage !== 'active') {
+    hidden('lock-label', true);
+    hidden('cue', true);
+  }
+  button('start').disabled = stage === 'loading';
+  for (const id of ['flash', 'flip', 'pause', 'shutter']) button(id).disabled = stage !== 'active';
+  button('film').disabled = !prints.length;
+}
+
+function openDialog(title: string) {
+  set('dialog-title', title);
+  dialogBody.replaceChildren();
+  if (stage === 'active') releasePan();
+  if (!modal.open) modal.showModal();
+  previousTime = 0;
+  return dialogBody;
+}
+
+function dialogueText(parent: HTMLElement, text: string) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  parent.append(p);
+  return p;
+}
+
+function dialogAction(parent: HTMLElement, label: string, action: () => void) {
+  const next = document.createElement('button');
+  next.className = 'button red';
+  next.textContent = label;
+  next.addEventListener('click', action);
+  parent.append(next);
+  return next;
+}
+
+function pause() {
+  const area = openDialog('Viewfinder paused');
+  sound.suspend();
+  dialogueText(area, 'The assignment clock will resume when you return.');
+  dialogAction(area, 'Resume viewfinder', () => { sound.unlock(); modal.close(); });
+}
+
+function refreshControls() {
+  button('flash').setAttribute('aria-pressed', String(flash));
+  button('flash').setAttribute('aria-label', flash ? 'Disarm flash' : 'Arm flash');
+  button('mute').setAttribute('aria-pressed', String(sound.muted));
+  button('mute').setAttribute('aria-label', sound.muted ? 'Unmute audio' : 'Mute audio');
+  button('flip').setAttribute('aria-pressed', String(reverse));
+}
+
+function filmStrip() {
+  const strip = el('mini-slots');
+  strip.replaceChildren();
+  for (let i = 0; i < 3; i++) {
+    if (prints[i]) strip.append(copyPhoto(prints[i]));
+    else {
+      const slot = document.createElement('span');
+      slot.textContent = String(i + 1).padStart(2, '0');
+      strip.append(slot);
+    }
+  }
+  set('film-count', prints.length + ' of 3');
+}
+
+function resetControls() {
+  commands = [];
+  tick = 0;
+  aim = 0;
+  flash = false;
+  reverse = false;
+  activeKey = '';
+  drag = undefined;
+  previousTime = 0;
+  carry = 0;
+  refreshControls();
+}
+
+function render() {
+  const assignment = deck.shots[shots.length];
+  const frame = replay(assignment, { tick, commands });
+  const wasLocked = lastFrame?.lock ?? false;
+  paint(world, art, deck, assignment, frame);
+  lastFrame = frame;
+  camera.dataset.tick = String(frame.tick);
+  camera.dataset.pan = String(frame.pan);
+  camera.dataset.reverse = String(frame.reverse);
+  camera.dataset.locked = String(frame.lock);
+  const remainder = Math.max(0, (assignment.duration - frame.tick) / fps);
+  set('timer', '0:' + remainder.toFixed(1).padStart(4, '0'));
+  el('timer').classList.toggle('urgent', remainder <= 3);
+
+  const focus = targetX(frame);
+  const box = el('focus');
+  box.style.left = clamp(50 + (focus - width / 2) / width * 100 * (frame.close ? 0.86 : 0.55), 12, 88) + '%';
+  hidden('lock-label', stage !== 'active' || !frame.lock);
+  if (stage === 'active' && frame.lock && !wasLocked) {
+    sound.play('lock');
+    set('announcement', 'Focus locked');
+  }
+  set('lens-label', frame.reverse ? 'REV' : 'FWD');
+  const cue = assignment.reverse !== frame.reverse ? '↻ Flip lens' :
+    assignment.twist === 'dim' && !frame.flash ? 'ϟ Flash needed' :
+    frame.duck ? 'Disarm flash' : frame.blocked ? 'Passing guest' :
+    !frame.close ? (focus < width / 2 ? '← Pan left' : 'Pan right →') :
+    frame.act ? '' : 'Wait for the tell';
+  set('cue', cue);
+  hidden('cue', stage !== 'active' || !cue);
+}
+
+function ready() {
+  resetControls();
+  filmStrip();
+  const index = shots.length;
+  const assignment = deck.shots[index];
+  set('shot-number', 'Assignment 0' + (index + 1) + ' / 03');
+  set('assignment', gags[assignment.gag].target);
+  set('venue', venues[deck.venue]);
+  set('mode-label', mode === 'archive' ? 'Archive practice' : mode === 'practice' ? 'Unranked practice' : 'Today’s roll');
+  set('ready-title', index === 0 ? 'On assignment' : ['','The headline','After dark'][index]);
+  set('ready-instructions', ['Drag to pan. Shoot when the focus locks.', 'Follow the cue and watch for passing guests.',
+    'Flip to the reverse lens. Watch for the tell.'][index]);
+  set('start', index === 0 ? 'Start roll' : 'Open shutter');
+  mark('ready');
+  render();
+  button('start').focus({ preventScroll: true });
+}
+
+async function prepare(day: string, newMode: Mode, previous?: Run) {
+  mark('loading');
+  blocked = true;
+  set('start', 'Loading viewfinder…');
+  try {
+    const next = edition(day);
+    const loaded = await loadArt(next);
+    mode = newMode;
+    deck = next;
+    art = loaded;
+    run = previous;
+    standing = newMode === 'official' ? desk.standing : undefined;
+    saveMessage = '';
+    acknowledged = !!previous?.result;
+    shots = previous?.shots.slice() ?? [];
+    prints = shots.map((shot, i) => reprint(deck, i, shot, art));
+    set('issue', issueName());
+    if (shots.length === 3) showResult();
+    else ready();
+  } catch (error) {
+    mark('ready');
+    set('ready-title', 'Viewfinder unavailable');
+    set('ready-instructions', errorMessage(error));
+    set('start', 'Retry loading');
+    button('start').onclick = () => { button('start').onclick = null; void prepare(day, newMode, previous); };
+  } finally {
+    blocked = false;
+  }
+}
+
+async function begin() {
+  if (stage !== 'ready' || blocked || button('start').onclick) return;
+  sound.unlock();
+  if (mode === 'official' && !run) {
+    blocked = true;
+    button('start').disabled = true;
+    try {
+      const saved = await request<Run>('start', {});
+      if (saved.day !== deck.day || saved.shots.length) return await prepare(saved.day, 'official', saved);
+      run = saved;
+    } catch (error) {
+      const area = openDialog('Can’t open the daily roll');
+      dialogueText(area, errorMessage(error));
+      dialogAction(area, 'Play practice', () => { modal.close(); void prepare(deck.day, 'practice'); });
+      button('start').disabled = false;
+      return;
+    } finally { blocked = false; }
+  }
+  mark('active');
+  button('shutter').focus({ preventScroll: true });
+}
+
+function control(kind: InputKind, value: number) {
+  if (stage !== 'active') return;
+  const at = Math.min(deck.shots[shots.length].duration, tick + 1);
+  const last = commands.findLastIndex(([t, k]) => t === at && k === kind);
+  if (last >= 0) commands[last][2] = value;
+  else if (commands.length < 288) commands.push([at, kind, value]);
+}
+
+function panTo(value: number) {
+  const next = clamp(Math.round(value), -1000, 1000);
+  if (next !== aim) { aim = next; control('pan', aim); }
+}
+
+function releasePan() {
+  if (activeKey) activeKey = '';
+  if (stage === 'active') panTo(lastFrame.pan);
+}
+
+function toggleFlash() {
+  if (stage !== 'active' || modal.open) return;
+  meaningful();
+  flash = !flash;
+  control('flash', Number(flash));
+  refreshControls();
+}
+
+function toggleLens() {
+  if (stage !== 'active' || modal.open) return;
+  meaningful();
+  reverse = !reverse;
+  control('flip', Number(reverse));
+  sound.play('flip');
+  refreshControls();
+}
+
+function take(timeout = false) {
+  if (stage !== 'active' || modal.open || document.hidden) return;
+  const assignment = deck.shots[shots.length];
+  const exposure: Exposure = { tick: lastFrame.tick, commands: commands.filter(([t]) => t <= lastFrame.tick), ...(timeout && { timeout: true }) };
+  const paper = copyPhoto(world);
+  const result = evaluate(assignment, exposure);
+  shots.push(exposure);
+  prints.push(paper);
+  mark('print');
+  const bloom = camera.querySelector('.shutter-bloom')!;
+  bloom.classList.remove('fired');
+  void (bloom as HTMLElement).offsetHeight;
+  if (!timeout) bloom.classList.add('fired');
+  sound.play(timeout ? 'print' : 'shutter');
+  el('developing').replaceChildren(copyPhoto(paper));
+  set('print-caption', caption(assignment, result));
+  set('advance', shots.length === 3 ? 'See contact sheet →' : 'Next assignment →');
+  filmStrip();
+  button('advance').focus({ preventScroll: true });
+  if (mode === 'official' && run) {
+    run = { ...run, shots: shots.slice() };
+    writeLocal(dayKey(run.day), run);
+    writeLocal(deskKey, { ...desk, run });
+    void save();
+  }
+}
+
+function save() {
+  if (saving) return saving;
+  if (!desk.identity) return Promise.resolve();
+  const today = desk.edition.day;
+  const current = readLocal<Run>(dayKey(today));
+  const prior = readLocal<Run>(dayKey(dayAt(-1, today)));
+  const pending = current ?? prior;
+  if (!pending) return Promise.resolve();
+  const key = dayKey(pending.day);
+  saving = (async () => {
+    let retry = false;
+    try {
+      const saved = await request<SavedRoll>('checkpoint', pending);
+      const newer = readLocal<Run>(key);
+      const newerPrefix = newer?.id === pending.id && newer.shots.length > saved.run.shots.length;
+      if (!newerPrefix && newer?.id === pending.id) clearLocal(key);
+      retry = newerPrefix || !!readLocal<Run>(dayKey(pending.day === today ? dayAt(-1, today) : today));
+      if (mode === 'official' && run?.id === saved.run.id) {
+        if (saved.run.result) {
+          run = saved.run;
+          standing = saved.standing;
+          acknowledged = true;
+        }
+        if (saved.streak !== undefined) desk.streak = saved.streak;
+        writeLocal(deskKey, { ...desk, run: run && run.shots.length > saved.run.shots.length ? run : saved.run });
+        saveMessage = '';
+      }
+    } catch (error) {
+      if (error instanceof RequestError && error.status === 409 && pending.day !== today) {
+        clearLocal(key);
+        retry = !!readLocal<Run>(dayKey(today));
+      }
+      if (mode === 'official' && run?.id === pending.id) {
+        saveMessage = error instanceof RequestError ? error.message : 'Roll stored on this device. It will retry when you reconnect.';
+      }
+    } finally {
+      saving = undefined;
+      if (stage === 'result') resultStatus();
+      if (retry) void save();
+    }
+  })();
+  return saving;
+}
+
+function resultStatus() {
+  const detail = acknowledged && standing ? (standing.players > 1 ? standing.percentile + '%' : 'First roll') : '—';
+  set('percentile', detail);
+  set('streak', String(desk.streak) + (desk.streak === 1 ? ' day' : ' days'));
+  set('save-state', saveMessage || (mode === 'official' && !acknowledged ? 'Saving your roll…' : ''));
+  button('publish').disabled = mode !== 'official' || !acknowledged;
+  if (run?.share && mode === 'official') set('publish', 'Open published scoop');
+  else if (mode !== 'official') set('publish', 'Scoop publishing is for daily rolls');
+  else set('publish', 'Publish Scoop to Comments');
+}
+
+function select(index: number) {
+  favorite = index;
+  if (mode === 'official' && run) writeLocal('favorite:' + run.id, index);
+  const slot = deck.shots[index];
+  const result = evaluate(slot, shots[index]);
+  document.querySelectorAll<HTMLButtonElement>('#frames button').forEach((node, i) => {
+    node.setAttribute('aria-pressed', String(i === index));
+  });
+  set('photo-meta', 'Shot 0' + (index + 1) + ' · ' + (shots[index].tick / fps).toFixed(1) + 's');
+  set('result-title', result.reason === 'caught' ? gags[slot.gag].headline : shots[index].timeout ? 'Missed deadline' : 'The One That Got Away');
+  set('caption', caption(slot, result));
+  set('timing', result.timing + ' / 60');
+  set('framing', result.framing + ' / 40');
+}
+
+function showResult() {
+  mark('result');
+  const total = shots.reduce((score, shot, i) => score + evaluate(deck.shots[i], shot).score, 0);
+  set('result-mode', mode === 'official' ? 'The evening edition' : mode === 'archive' ? 'Archive practice' : 'Unranked practice');
+  set('result-score', String(total));
+  set('grade', grade(total));
+  const frames = el('frames');
+  frames.replaceChildren();
+  prints.forEach((paper, i) => {
+    const choice = document.createElement('button');
+    choice.type = 'button';
+    choice.setAttribute('aria-label', 'Select exposure ' + (i + 1));
+    const label = document.createElement('span');
+    const result = evaluate(deck.shots[i], shots[i]);
+    label.textContent = '0' + (i + 1) + (shots[i].timeout ? ' · LATE' : ' · ' + result.score + ' PTS');
+    choice.append(paper, label);
+    choice.onclick = () => select(i);
+    frames.append(choice);
+  });
+  select(run ? (readLocal<number>('favorite:' + run.id) ?? 0) : 0);
+  resultStatus();
+}
+
+function showFilm(selected = false) {
+  const area = openDialog(selected ? 'Selected exposure' : 'Film roll');
+  if (selected) {
+    area.append(copyPhoto(prints[favorite]));
+    dialogueText(area, el('caption').textContent ?? '');
+  } else {
+    const photos = document.createElement('div');
+    photos.className = 'dialog-photos';
+    photos.append(...prints.map(copyPhoto));
+    area.append(photos);
+    dialogueText(area, 'The assignment clock is paused while you inspect the film.');
+  }
+  dialogAction(area, selected ? 'Back to contact sheet' : 'Back to viewfinder', () => modal.close());
+}
+
+function archive() {
+  if (!desk) return;
+  const area = openDialog('Edition archive');
+  const items = [desk.edition, ...desk.archive];
+  items.forEach((value, index) => {
+    const row = document.createElement('div');
+    row.className = 'dialog-row';
+    const name = document.createElement('span');
+    name.textContent = index ? 'Ed. ' + value.number + ' · ' + venues[value.venue] : 'Today · ' + venues[value.venue];
+    const play = document.createElement('button');
+    play.className = 'text-button';
+    play.textContent = index ? 'Play ' + value.day.slice(5) : 'Open today';
+    play.onclick = async () => {
+      modal.close();
+      if (value.day === deck.day && index === 0 && mode === 'official') return;
+      if (index) return void prepare(value.day, 'archive');
+      const fresh = await loadDesk().catch(() => undefined);
+      if (fresh) desk = fresh;
+      await prepare(desk.edition.day, desk.signedIn ? 'official' : 'practice', desk.run);
+    };
+    row.append(name, play);
+    area.append(row);
+  });
+}
+
+async function leaderboard() {
+  const area = openDialog('Daily standings');
+  const loading = dialogueText(area, 'Loading today’s roll scores…');
+  try {
+    let board = await request<BoardRow[]>('standings');
+    loading.remove();
+    if (!board.length) {
+      dialogueText(area, 'Sample standings · Daily scores will appear here.');
+      board = [{ rank: 1, score: 276, name: 'Count Archive' }, { rank: 2, score: 230, name: 'Evening Ledger' }];
+    }
+    const list = document.createElement('div');
+    board.forEach(({ rank, score, name }) => {
+      const row = document.createElement('div');
+      row.className = 'dialog-row';
+      const left = document.createElement('span');
+      left.textContent = rank + ' · ' + name;
+      const right = document.createElement('strong');
+      right.textContent = String(score);
+      row.append(left, right);
+      list.append(row);
+    });
+    area.append(list);
+  } catch (error) { loading.textContent = errorMessage(error); }
+}
+
+async function publish() {
+  if (!run || !acknowledged || button('publish').disabled) return;
+  if (run.share) {
+    if (isLocal()) {
+      const area = openDialog('Published scoop');
+      dialogueText(area, 'Local comment receipt: ' + run.share.id);
+    } else {
+      const url = new URL(run.share.url, 'https://www.reddit.com');
+      if (url.origin === 'https://www.reddit.com') navigateTo(url.href);
+    }
+    return;
+  }
+  button('publish').disabled = true;
+  try {
+    run.share = await request<Published>('publish', { day: run.day, shot: favorite });
+    writeLocal(deskKey, { ...desk, run });
+    saveMessage = 'Your scoop was filed.';
+  } catch (error) { saveMessage = errorMessage(error); }
+  resultStatus();
+}
+
+async function join() {
+  if (joined) return;
+  const subreddit = desk.subreddit.replace(/^r\//, '');
+  if (!isLocal()) {
+    const answer = await showForm({ title: 'Join r/' + subreddit + '?', description: 'Get future Flash Mob editions in your Reddit feed.', fields: [],
+      acceptLabel: 'Join', cancelLabel: 'Cancel' }).catch(() => undefined);
+    if (answer?.action !== 'SUBMITTED') return;
+    await joinConfirmed();
+  } else {
+    const area = openDialog('Join r/' + subreddit + '?');
+    dialogueText(area, 'Join the local playtest community.');
+    dialogAction(area, 'Confirm Join', () => { modal.close(); void joinConfirmed(); });
+  }
+}
+async function joinConfirmed() {
+  try {
+    await request('join', {});
+    joined = true;
+    button('join').textContent = 'Joined';
+  } catch (error) { saveMessage = errorMessage(error); resultStatus(); }
+}
+
+button('start').addEventListener('click', () => void begin());
+button('advance').onclick = () => {
+  sound.unlock();
+  if (shots.length === 3) showResult();
+  else { ready(); void begin(); }
+};
+button('shutter').onclick = () => { meaningful(); take(); };
+button('flash').onclick = toggleFlash;
+button('flip').onclick = toggleLens;
+button('mute').onclick = () => { sound.setMuted(!sound.muted); refreshControls(); };
+button('pause').onclick = pause;
+button('film').onclick = () => showFilm();
+button('inspect-favorite').onclick = () => showFilm(true);
+button('archive-top').onclick = archive;
+button('practice').onclick = () => void prepare(desk.edition.day, 'practice');
+button('board').onclick = () => void leaderboard();
+button('publish').onclick = () => void publish();
+button('join').onclick = () => void join();
+button('close-dialog').onclick = () => { sound.unlock(); modal.close(); };
+modal.addEventListener('close', () => { previousTime = 0; });
+
+aperture.addEventListener('pointerdown', (e) => {
+  if (stage !== 'active' || (e.target as HTMLElement).closest('button') || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  meaningful();
+  drag = { id: e.pointerId, x: e.clientX, aim: lastFrame.pan };
+  aperture.setPointerCapture(e.pointerId);
+});
+aperture.addEventListener('pointermove', (e) => {
+  if (drag?.id !== e.pointerId) return;
+  const distance = (e.clientX - drag.x) / world.getBoundingClientRect().width;
+  panTo(drag.aim - distance * 1263 * (reverse ? -1 : 1));
+});
+for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) aperture.addEventListener(name, (e) => {
+  if (drag?.id === (e as PointerEvent).pointerId) drag = undefined;
+});
+
+document.addEventListener('keydown', (e) => {
+  if (stage !== 'active' || modal.open || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.code === 'Space' && (!(e.target instanceof HTMLButtonElement) || e.target === button('shutter'))) {
+    e.preventDefault();
+    if (!e.repeat) { meaningful(); take(); }
+  } else if (e.code === 'KeyF') {
+    if (!e.repeat) toggleFlash();
+  } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+    e.preventDefault();
+    if (e.repeat) return;
+    meaningful();
+    activeKey = e.code;
+    const dir = e.code === 'ArrowLeft' ? -1 : 1;
+    panTo(dir * (reverse ? -1000 : 1000));
+  } else if (e.code === 'Escape') pause();
+});
+document.addEventListener('keyup', (e) => { if (e.code === activeKey) releasePan(); });
+document.addEventListener('visibilitychange', () => {
+  previousTime = 0;
+  if (document.hidden) {
+    releasePan();
+    drag = undefined;
+    sound.suspend();
+    if (stage === 'active' && !modal.open) pause();
+  }
+});
+window.addEventListener('blur', releasePan);
+window.addEventListener('online', () => { if (desk?.identity) void save(); });
+
+function frame(now: number) {
+  if (stage === 'active' && !modal.open && !document.hidden) {
+    if (previousTime) carry += Math.min(100, now - previousTime);
+    const steps = Math.floor(carry * fps / 1000);
+    previousTime = now;
+    if (steps) {
+      carry -= steps * 1000 / fps;
+      const finish = deck.shots[shots.length].duration;
+      tick = Math.min(finish, tick + steps);
+      render();
+      if (tick >= finish) take(true);
+    }
+  } else previousTime = 0;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+async function init() {
+  try {
+    desk = await loadDesk();
+    const outbox = desk.identity ? readLocal<Run>(dayKey(desk.edition.day)) : undefined;
+    let previous = desk.run;
+    const recover = outbox && previous?.id === outbox.id && previous.shots.length < outbox.shots.length;
+    if (recover) previous = outbox;
+    writeLocal(deskKey, { ...desk, run: previous });
+    await prepare(desk.edition.day, desk.signedIn ? 'official' : 'practice', previous);
+    if (desk.identity) void save();
+  } catch {
+    const saved = readLocal<Desk>(deskKey);
+    const day = saved?.edition.day ?? dayAt();
+    if (saved?.run && saved.signedIn) {
+      desk = saved;
+      const pending = readLocal<Run>(dayKey(day));
+      await prepare(day, 'official', pending?.id === saved.run.id ? pending : saved.run);
+      if (pending) {
+        saveMessage = 'Roll stored on this device. It will retry when you reconnect.';
+        if (stage === 'result') resultStatus();
+      }
+    } else {
+      desk = { edition: edition(day), archive: Array.from({ length: 5 }, (_, i) => edition(dayAt(-1 - i, day))),
+        identity: saved?.identity ?? '', subreddit: saved?.subreddit ?? 'Flash Mob', streak: saved?.streak ?? 0, signedIn: false };
+      await prepare(day, 'practice');
+    }
+  }
+}
+
+refreshControls();
+filmStrip();
+void init();
