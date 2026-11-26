@@ -28,7 +28,7 @@
           <div class="focus-target" id="focus" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
           <div class="scene-label"><span class="record-dot"></span><span id="venue">THE BALLROOM</span><span id="lens-label">FWD</span></div>
           <span class="cue" id="cue" hidden></span>
-          <span class="lock-badge" id="lock-label" hidden><i></i> Focus locked</span>
+          <span class="lock-badge" id="lock-label" hidden><span id="lock-text">Focus locked</span><span class="timing-track" aria-hidden="true"><i id="timing-needle"></i></span></span>
           <article class="ready-card" id="ready">
             <span class="eyebrow" id="mode-label">Today’s roll</span>
             <h3 id="ready-title">On assignment</h3>
@@ -72,7 +72,7 @@
       <div class="frames" id="frames" aria-label="Choose your favorite exposure"></div>
       <article class="story-card">
         <div><span class="eyebrow" id="photo-meta">Selected exposure</span><h3 id="result-title"></h3><p id="caption"></p></div>
-        <button class="text-button photo-detail" id="inspect-favorite" aria-label="Inspect selected exposure"><span class="icon-arrow" aria-hidden="true"></span></button>
+        <button class="text-button photo-detail" id="inspect-favorite" aria-label="Compare your photo with the editor’s frame">Compare <span class="icon-arrow" aria-hidden="true"></span></button>
       </article>
       <dl class="stats" id="stats">
         <div><dt>Timing</dt><dd id="timing">—</dd></div>

@@ -2,21 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { custom, dayAt, demoDay, edition, parseCustom, reference } from '../src/shared/course.ts';
 import { approachTicks, cargos, cherryPosition, create, geometry, replay, step, validTrace, type Event } from '../src/shared/physics.ts';
-import { Daily, type Viewer } from '../src/server/daily.ts';
+import { Daily, verifyTrial, type Viewer } from '../src/server/daily.ts';
 import { MemoryStore } from '../src/server/store.ts';
 
 const deck = edition(demoDay);
 const crash: Event[] = [[1, 1]];
 const driver = (username: string): Viewer => ({ id: 't2_' + username, username, subreddit: 'StuntClub' });
 
-test('366 daily editions and all 125 creator combinations have a safe unboosted three-star line', () => {
+test('the original edition, 366 bank challenges and all 125 creator combinations have an unboosted three-star line', () => {
   const days = new Set<string>();
-  for (let i = 0; i < 366; i++) {
+  for (let i = 0; i <= 366; i++) {
     const date = dayAt(i, demoDay);
     const plan = edition(date);
     const safe = reference(plan.course);
     assert.deepEqual(edition(date), plan);
     assert.ok(safe);
+    if (plan.course.bank) {
+      assert.ok(replay(plan.course, []).result!.stars <= 2);
+      assert.ok(replay(plan.course, safe).state.banked);
+    }
     const outcome = replay(plan.course, safe);
     assert.equal(outcome.result?.stars, 3);
     assert.equal(outcome.state.boost, false);
@@ -114,4 +118,17 @@ test('trace and custom validation reject malformed or unbounded player data', ()
   assert.equal(parseCustom({ cargo: 'bowl', ramp: -1, wind: 1 }), undefined);
   assert.equal(parseCustom({ cargo: 'unrecognized', ramp: 1, wind: 1 }), undefined);
   assert.deepEqual(parseCustom({ cargo: 'bowl', ramp: 1, wind: 1, offset: 9999 }), custom('bowl', 1, 1));
+});
+
+test('a challenge uses the author’s full replay and ignores any supplied target score', () => {
+  const course = custom('eggs', 3, -1);
+  const events = reference(course)!;
+  const { result, poses } = replay(course, events, true);
+  const tick = result!.tick;
+  const confirmed = verifyTrial(course, { events, tick, score: 999999 }, 'Author');
+  assert.equal(confirmed?.challenge.score, result!.score);
+  assert.deepEqual(confirmed?.challenge.ghost.poses, poses);
+  assert.equal(verifyTrial(course, undefined, 'Author'), undefined);
+  assert.equal(verifyTrial(course, { events, tick: tick - 1 }, 'Author'), undefined);
+  assert.equal(verifyTrial(course, { events: [...events, [tick + 1, 1]], tick }, 'Author'), undefined);
 });

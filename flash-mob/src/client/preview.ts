@@ -23,7 +23,7 @@ async function update() {
     const photo = reprint(deck, front.shot, front.exposure, art);
     photo.setAttribute('aria-label', 'Yesterday’s winning photograph');
     el('teaser').querySelector('img')?.replaceWith(photo);
-    el('credit').textContent = 'TOP SCOOP · u/' + front.username;
+    el('credit').textContent = front.title + ' · TOP SCOOP · u/' + front.username;
   } else if (front.status === 'empty') {
     el('credit').textContent = 'NO SCOOPS FILED · SAMPLE';
   } else if (front.status === 'closing') {

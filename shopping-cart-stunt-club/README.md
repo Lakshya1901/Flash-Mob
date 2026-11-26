@@ -15,8 +15,10 @@ npm run preview
 Open http://127.0.0.1:3001/preview.html and choose **Launch cart**. The local playtest starts on the cake edition, November 25, 2026 UTC. Preview another date with `npm run preview -- 3001 YYYY-MM-DD`. Append `?as=SecondDriver` to the preview URL in a new browser profile to test a second player. Local accounts, comments, custom posts and standings reset when the local server stops.
 
 - Hold either half of the lean pad, the arrow keys, or **A** and **D** to tilt. Release to level out. A fresh press near the ramp edge gives a boost.
+- Starting with the November 26 UTC edition, the third star also needs an airborne bank. Hold the indicated side until the cue changes, release to level the cart, then protect the cargo on touchdown. Preview this edition locally with `npm run preview -- 3001 2026-11-26`.
 - There are three ranked attempts per UTC edition. Practice and the five archived courses are unranked.
-- Finish a ranked run to unlock **Build a stunt**. Choose a cargo, ramp and wind, then test drive or preview and publish the playable course.
+- Finish a ranked run to unlock **Build a stunt**. Choose a cargo, ramp and wind, then test drive it to set a target. A playable post can carry your verified ghost. Other drivers can race it, compare the margin and choose to reply to your post with a verified score. Courses posted without a test drive still work.
+- If someone ranked yesterday, the archive lets you challenge the highest-scoring driver’s recorded run.
 
 ## Verify and package
 

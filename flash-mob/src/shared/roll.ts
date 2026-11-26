@@ -13,6 +13,14 @@ export const gags = [
   { object: 'pet', target: 'Catch the escaping pet', headline: 'Someone Let the Cat Out', verb: 'opened the cat carrier' },
 ] as const;
 
+const alternateHeadlines = ['Something Borrowed, Bouquet Included', 'One Ring Short', 'Let Them Steal Cake',
+  'Punch with a Kick', 'Hanging by a Thread', 'Read It and Creep', 'Off the Pedestal', 'The Great Cat Escape'];
+
+export function scoopHeadlines(shot: Assignment, result: ShotResult) {
+  return result.reason === 'caught' ? [gags[shot.gag].headline, alternateHeadlines[shot.gag]] :
+    ['The One That Got Away', 'Missing from the Picture'];
+}
+
 export const demoDay = '2026-11-25';
 const launchDay = '2026-11-01';
 export const fps = 60;

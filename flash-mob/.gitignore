@@ -1,3 +1,6 @@
 node_modules/
 dist/
 .npm/
+evidence/m3/*
+!evidence/m3/flash-lock.png
+!evidence/m3/flash-headline.png

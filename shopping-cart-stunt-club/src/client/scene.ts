@@ -257,10 +257,10 @@ export function paint(canvas: HTMLCanvasElement, art: Art, course: Course, s: St
   flag(ctx, x(g.center - 24), y(0), course.wind, s.tick);
   flag(ctx, x(244), y(rampHeight(244, g.lift) - 7), course.wind, s.tick);
   for (const [index, ghost] of ghosts.entries()) {
-    const pose = poseAt(ghost.poses, s.tick + index * 3 - 4);
+    const pose = poseAt(ghost.poses, ghost.demo ? s.tick + index * 3 - 4 : s.tick);
     if (!pose) continue;
     const haze = 0.37 - index * 0.045;
-    const headX = x(pose[1] + (ghost.demo ? -81 - index * 65 : 32));
+    const headX = x(pose[1] + (ghost.demo ? -81 - index * 65 : 0));
     const headY = y(pose[2]) + 43 + index * 9;
     ctx.save();
     ctx.globalAlpha = haze;

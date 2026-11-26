@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { dayAt, edition, seed } from '../shared/course.ts';
-import type { Bootstrap, Finish, Ghost, Heat, Roll, Start } from '../shared/contracts.ts';
+import type { Bootstrap, Challenge, Finish, Ghost, Heat, Roll, Start, Trial } from '../shared/contracts.ts';
 import { replay, validTrace, type Course } from '../shared/physics.ts';
 import { read, type Store } from './store.ts';
 
-export type Viewer = { id: string; username: string; subreddit: string; post?: Course; author?: string };
+export type Viewer = { id: string; username: string; subreddit: string; post?: Course; postId?: string; author?: string; trial?: unknown };
 type Player = { name: string; days: string[]; best: number };
 type Ledger = { rolls: Roll[] };
-type Community = { ghosts: Ghost[]; heat: Heat[] };
+type Community = { ghosts: Ghost[]; heat: Heat[]; record?: Challenge };
 const empty: Community = { ghosts: [], heat: [] };
 const maximum = 3;
 const graceMs = 15 * 60_000;
@@ -34,6 +34,17 @@ function rankGhost(ghost: Ghost, day: string) {
   return seed(day + '/' + ghost.actor);
 }
 
+export function verifyTrial(course: Course, value: unknown, name: string) {
+  if (!value || typeof value !== 'object') return;
+  const input = value as Partial<Trial>;
+  const events = validTrace(input.events);
+  if (!events || !Number.isInteger(input.tick)) return;
+  const { result, consumed, poses } = replay(course, events, true);
+  if (!result || result.tick !== input.tick || consumed !== events.length) return;
+  const challenge: Challenge = { score: result.score, ghost: { name, actor: 'course-author', poses } };
+  return { trial: { events, tick: result.tick }, challenge };
+}
+
 export class Daily {
   constructor(readonly store: Store, private clock: () => Date) {}
 
@@ -44,14 +55,16 @@ export class Daily {
 
   async bootstrap(viewer: Viewer): Promise<Bootstrap> {
     const day = currentDay(this.clock());
-    const [ledger, profile, road] = await Promise.all([
+    const [ledger, profile, road, yesterday] = await Promise.all([
       viewer.id ? this.store.get<Ledger>(ledgerKey(day, viewer.id)) : undefined,
       viewer.id ? this.store.get<Player>(accountKey(viewer.id)) : undefined,
       this.snapshot(day, viewer.id),
+      this.store.get<Community>(communityKey(dayAt(-1, day))),
     ]);
     const rolls = ledger?.rolls ?? [];
-    return { ...road, edition: edition(day), archive: Array.from({ length: 5 }, (_, i) => edition(dayAt(-i - 1, day))),
-      custom: viewer.post, author: viewer.author, driver: viewer.username, identity: viewer.id, subreddit: viewer.subreddit, signedIn: !!viewer.id,
+    return { ...road, yesterday: yesterday?.record, edition: edition(day), archive: Array.from({ length: 5 }, (_, i) => edition(dayAt(-i - 1, day))),
+      custom: viewer.post, author: viewer.author,
+      challenge: viewer.post && viewer.author ? verifyTrial(viewer.post, viewer.trial, viewer.author)?.challenge : undefined, driver: viewer.username, identity: viewer.id, subreddit: viewer.subreddit, signedIn: !!viewer.id,
       remaining: maximum - rolls.length, streak: streak(profile, day), best: profile?.best ?? 0,
       unlocked: rolls.some((roll) => !!roll.result), active: rolls.find((roll) => !roll.result), latest: rolls.findLast((roll) => !!roll.result) };
   }
@@ -106,6 +119,9 @@ export class Daily {
         days: [...new Set([...(previous?.days ?? []), day])].sort().slice(-730) };
       const entry: Ghost = { name: viewer.username, actor: viewer.id, poses: checked.poses };
       const current = read<Community>(road) ?? { ghosts: [], heat: [] };
+      if (!current.record || checked.result.score > current.record.score) {
+        current.record = { score: checked.result.score, ghost: entry };
+      }
       const occupied = current.ghosts.findIndex((ghost) => ghost.actor === viewer.id);
       if (occupied >= 0) current.ghosts[occupied] = entry;
       else current.ghosts.push(entry);

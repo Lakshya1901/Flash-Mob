@@ -18,7 +18,7 @@ export type Run = Roll & { result?: Result; share?: Published };
 export type BoardRow = { name: string; score: number; rank: number };
 export type FrontPage =
   | { status: 'sample' | 'closing' | 'empty' }
-  | { status: 'winner'; day: string; username: string; votes: number; shot: number; exposure: Exposure };
+  | { status: 'winner'; day: string; username: string; votes: number; title: string; shot: number; exposure: Exposure };
 export type Bootstrap = {
   edition: Edition;
   archive: { day: string; number: number; venue: number }[];

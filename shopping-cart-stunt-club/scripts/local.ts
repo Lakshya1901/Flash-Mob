@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { demoDay } from '../src/shared/course.ts';
 import type { Course } from '../src/shared/physics.ts';
+import type { Trial } from '../src/shared/contracts.ts';
 import type { Viewer } from '../src/server/daily.ts';
 import { routes, type Actions } from '../src/server/routes.ts';
 import { MemoryStore } from '../src/server/store.ts';
@@ -18,20 +19,20 @@ let now = new Date(date + 'T20:00:00Z');
 if (Number.isNaN(now.getTime())) throw new Error('Invalid UTC day.');
 const actor = new AsyncLocalStorage<Viewer>();
 const comments: { id: string; url: string; parent: string; username: string; text: string }[] = [];
-const posts = new Map<string, { id: string; url: string; course: Course; author: string }>();
+const posts = new Map<string, { id: string; url: string; course: Course; author: string; trial?: Trial }>();
 const joins = new Set<string>();
 const userPost = (id: string) => '/preview.html?post=' + encodeURIComponent(id);
 const actions: Actions = {
   share: async (text, viewer) => {
     const id = 't1_stunt' + (comments.length + 1);
-    const row = { id, url: '/local/comments/' + id, parent: 't3_stuntclub', username: viewer.username, text };
+    const row = { id, url: '/local/comments/' + id, parent: viewer.postId ?? 't3_stuntclub', username: viewer.username, text };
     comments.push(row);
     return row;
   },
-  find: async (text, viewer) => comments.find((comment) => comment.text === text && comment.username === viewer.username),
-  publish: async (course, viewer) => {
+  find: async (text, viewer) => comments.find((comment) => comment.text === text && comment.username === viewer.username && comment.parent === (viewer.postId ?? 't3_stuntclub')),
+  publish: async (course, viewer, trial) => {
     const id = 't3_stunt' + (posts.size + 1);
-    const row = { id, url: userPost(id), course, author: viewer.username };
+    const row = { id, url: userPost(id), course, trial, author: viewer.username };
     posts.set(id, row);
     return row;
   },
@@ -49,7 +50,7 @@ app.use('*', async (c, next) => {
   if (who === name) c.header('Set-Cookie', 'cart_driver=' + name + '; Path=/; SameSite=Lax; HttpOnly');
   if (postId && !stunt) return c.text('Stunt not found', 404);
   return actor.run({ id: name === 'Guest' ? '' : 't2_' + name.toLowerCase(),
-    username: name, subreddit: 'StuntClub', post: stunt?.course, author: stunt?.author }, next);
+    username: name, subreddit: 'StuntClub', postId: stunt?.id, post: stunt?.course, author: stunt?.author, trial: stunt?.trial }, next);
 });
 app.route('/', cart);
 

@@ -20,6 +20,10 @@ function candidates(): Event[][] {
   for (const start of [72, 95, 110, 127, 145]) for (const length of [8, 15, 22, 30]) {
     bank.push([[start, -1], [start + length, 0]], [[start, 1], [start + length, 0]]);
   }
+  // A short countersteer keeps fragile cargo level after a bank.
+  for (const [start, correction, release] of [[72, 84, 89], [72, 84, 96], [90, 106, 111], [90, 106, 118], [100, 116, 121]]) {
+    bank.push([[start, -1], [correction, 1], [release, 0]], [[start, 1], [correction, -1], [release, 0]]);
+  }
   return bank;
 }
 const traces = candidates();
@@ -54,6 +58,8 @@ export function edition(day: string) {
   const hash = seed('cart/v1/' + day);
   const course = day === demoDay ? custom('cake', 2, 0, 0, hash) :
     custom(selected, hash % 5, (hash >>> 8) % 5 - 2, (hash >>> 17) % 23 - 11, hash);
+  // Keep editions that were already played reproducible under the original rules.
+  if (day > demoDay) course.bank = (hash >>> 12) % 2 ? 1 : -1;
   const number = Math.max(1, 1 + Math.round((Date.parse(day) - Date.parse(launchDay)) / dayMs));
   return { day, number, course };
 }

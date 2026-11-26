@@ -1,4 +1,4 @@
-import { caption, dayAt, edition, gags } from '../shared/roll.ts';
+import { caption, dayAt, edition, gags, scoopHeadlines } from '../shared/roll.ts';
 import type { FrontPage, Published, Run } from '../shared/contracts.ts';
 import { boardKey, currentDay, GameError, graceMs, profileKey, runKey, type Profile, type Viewer } from './daily.ts';
 import { read, type Store } from './store.ts';
@@ -12,20 +12,20 @@ export interface RedditActions {
   join(viewer: Viewer): Promise<void>;
   award(username: string): Promise<'applied' | 'already' | 'preserved' | 'pending'>;
 }
-type Filing = { parent: string; body: string; shot: number; published?: Published };
-type Scoop = { day: string; id: string; commentId: string; username: string; votes: number; shot: number; at: number };
+type Filing = { parent: string; body: string; shot: number; angle?: number; published?: Published };
+type Scoop = { day: string; id: string; commentId: string; username: string; votes: number; shot: number; angle?: number; at: number };
 type Issue = { offset: number; best?: Scoop; done?: true; observedAt?: number };
 
 const filingKey = (day: string, id: string) => `file:${day}:${id}`;
 const indexKey = (day: string) => `files:${day}`;
 const issueKey = (day: string) => `issue:${day}`;
 
-export function shareBody(run: Run, shot: number) {
+export function shareBody(run: Run, shot: number, angle = 0) {
   const deck = edition(run.day);
   const assignment = deck.shots[shot];
   const result = run.result!.details[shot];
   const recipe = run.shots[shot];
-  return `**Flash Mob · Edition ${deck.number} · ${run.result!.grade}**  \nShot ${shot + 1} · ${result.score} pts · ${(recipe.tick / 60).toFixed(1)}s  \n>!${gags[assignment.gag].headline}. ${caption(assignment, result)}!<\n\nFlash desk receipt ${run.id}.`;
+  return `**Flash Mob · Edition ${deck.number} · ${run.result!.grade}**  \nShot ${shot + 1} · ${result.score} pts · ${(recipe.tick / 60).toFixed(1)}s  \n>!${scoopHeadlines(assignment, result)[angle]}. ${caption(assignment, result)}!<\n\nFlash desk receipt ${run.id}.`;
 }
 
 function recognizable(comment: Comment, filing: Filing, name?: string) {
@@ -36,11 +36,12 @@ function recognizable(comment: Comment, filing: Filing, name?: string) {
 export class Newsroom {
   constructor(private store: Store, private reddit: RedditActions, private clock: () => Date) {}
 
-  async publish(viewer: Viewer, day: string, shot: number) {
+  async publish(viewer: Viewer, day: string, shot: number, angle = 0) {
     if (!viewer.id) throw new GameError('Sign in to publish a scoop.', 401);
     if (day !== currentDay(this.clock()) || !Number.isInteger(shot) || shot < 0 || shot > 2) {
       throw new GameError('Only a completed current roll can be filed.');
     }
+    if (angle !== 0 && angle !== 1) throw new GameError('Choose a headline from the photo desk.');
     const rollKey = runKey(day, viewer.id);
     const key = filingKey(day, viewer.id);
     const parent = await this.reddit.parent();
@@ -50,7 +51,7 @@ export class Newsroom {
       if (!run?.result) throw new GameError('Finish your daily roll first.', 409);
       const prior = read<Filing>(record);
       if (prior) return { result: { filing: prior, fresh: false } };
-      const filing: Filing = { parent, shot, body: shareBody(run, shot) };
+      const filing: Filing = { parent, shot, angle, body: shareBody(run, shot, angle) };
       return { result: { filing, fresh: true }, writes: [{ key, value: filing }] };
     });
     if (filing.published) return filing.published;
@@ -82,7 +83,12 @@ export class Newsroom {
     if (issue?.done && issue.best) {
       const { id, username, shot, votes } = issue.best;
       const run = await this.store.get<Run>(runKey(day, id));
-      if (run?.shots[shot]) return { status: 'winner', day, username, shot, votes, exposure: run.shots[shot] };
+      if (run?.result && run.shots[shot]) {
+        const assignment = edition(day).shots[shot];
+        const title = issue.best.angle === undefined ? gags[assignment.gag].headline :
+          scoopHeadlines(assignment, run.result.details[shot])[issue.best.angle];
+        return { status: 'winner', day, username, shot, votes, title, exposure: run.shots[shot] };
+      }
     }
     const candidates = await this.store.size(indexKey(day));
     if (candidates && !issue?.done) return { status: 'closing' };
@@ -116,7 +122,7 @@ export class Newsroom {
         if (!filing?.published) return;
         const live = await this.reddit.comment(filing.published.id);
         if (!live || !recognizable(live, filing, profile?.name)) return;
-        return { day, id: member, shot: filing.shot, username: live.username, votes: live.score, at: live.at, commentId: live.id };
+        return { day, id: member, shot: filing.shot, angle: filing.angle, username: live.username, votes: live.score, at: live.at, commentId: live.id };
       }));
       const best = [previous?.best, ...candidates].filter((value): value is Scoop => !!value)
         .sort((a, b) => b.votes - a.votes || a.at - b.at || a.commentId.localeCompare(b.commentId))[0];

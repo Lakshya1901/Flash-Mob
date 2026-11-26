@@ -16,3 +16,12 @@ The rebuilt game uses new illustration and a deterministic 60 Hz simulation. The
 | Hosted Reddit | The actual Reddit modal, hosted Redis, user-attributed comments and custom posts, and native Join still require a signed-in test installation. The checks above used local Chromium and a local Reddit adapter. |
 
 Run `npm run e2e` for the browser evidence and see the [game README](README.md) for the remaining verification commands.
+
+
+## Competition playtest
+
+The browser followed a creator through a test drive, a settings change and a posted ghost challenge. A second driver reopened the original course, raced the verified ghost and explicitly replied on the creator’s post. Retrying the reply returned the same comment. After UTC rollover the archive offered the previous day’s leading run.
+
+Across 366 upcoming daily editions, coasting after launch earned three stars on zero courses. A steered run earned three stars on all 366. Under the original scoring rules, coasting earned three stars on 363 of those same courses.
+
+[Bank confirmation](evidence/cart-bank.png) · [Challenger’s receipt](evidence/cart-rival-result.png)

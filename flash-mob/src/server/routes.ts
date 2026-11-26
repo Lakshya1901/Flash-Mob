@@ -34,8 +34,8 @@ export function routes({ store, reddit, viewer, clock }: Runtime) {
     }) });
   });
   app.post('/api/publish', async (c) => {
-    const { day, shot } = await c.req.json<{ day: string; shot: number }>();
-    return c.json(await newsroom.publish(await viewer(), day, shot));
+    const { day, shot, angle } = await c.req.json<{ day: string; shot: number; angle?: number }>();
+    return c.json(await newsroom.publish(await viewer(), day, shot, angle));
   });
   app.post('/api/join', async (c) => {
     const user = await viewer();

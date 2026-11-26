@@ -1,5 +1,5 @@
 import { navigateTo, showForm } from '@devvit/web/client';
-import { caption, clamp, dayAt, edition, evaluate, fps, gags, grade, replay, venues,
+import { caption, clamp, dayAt, edition, evaluate, fps, gags, grade, reference, replay, scoopHeadlines, venues,
   type Camera, type Command, type Edition, type Exposure, type InputKind } from '../shared/roll.ts';
 import type { BoardRow, Bootstrap, Mode, Published, Run, Score } from '../shared/contracts.ts';
 import { clearLocal, el, errorMessage, isLocal, loadDesk, readLocal, request, RequestError, writeLocal } from './api.ts';
@@ -14,7 +14,7 @@ const modal = el<HTMLDialogElement>('modal');
 const dialogBody = el('dialog-body');
 const sound = new Sound();
 type Stage = 'loading' | 'ready' | 'active' | 'print' | 'result';
-type Desk = Pick<Bootstrap, 'edition' | 'archive' | 'signedIn' | 'identity' | 'subreddit' | 'streak' | 'standing' | 'run'>;
+type Desk = Pick<Bootstrap, 'edition' | 'archive' | 'signedIn' | 'identity' | 'subreddit' | 'streak' | 'standing' | 'run'> & Partial<Pick<Bootstrap, 'frontPage'>>;
 type SavedRoll = { run: Run; standing?: Score; streak?: number };
 
 let stage: Stage = 'loading';
@@ -172,6 +172,12 @@ function render() {
   const box = el('focus');
   box.style.left = clamp(50 + (focus - width / 2) / width * 100 * (frame.close ? 0.86 : 0.55), 12, 88) + '%';
   hidden('lock-label', stage !== 'active' || !frame.lock);
+  if (stage === 'active' && frame.lock) {
+    const window = assignment.windows.find(([lo, hi]) => frame.tick >= lo && frame.tick < hi)!;
+    const phase = (frame.tick - window[0]) / (window[1] - window[0]);
+    el('timing-needle').style.left = (phase * 100) + '%';
+    set('lock-text', Math.abs(phase - .5) <= .09 ? 'Peak moment' : 'Focus locked');
+  }
   if (stage === 'active' && frame.lock && !wasLocked) {
     sound.play('lock');
     set('announcement', 'Focus locked');
@@ -196,7 +202,7 @@ function ready() {
   set('venue', venues[deck.venue]);
   set('mode-label', mode === 'archive' ? 'Archive practice' : mode === 'practice' ? 'Unranked practice' : 'Today’s roll');
   set('ready-title', index === 0 ? 'On assignment' : ['','The headline','After dark'][index]);
-  set('ready-instructions', ['Drag to pan. Shoot when the focus locks.', 'Follow the cue and watch for passing guests.',
+  set('ready-instructions', ['Drag to follow the action. Shoot as the timing needle crosses center. Your best photo could make tomorrow’s front page.', 'Follow the cue and watch for passing guests.',
     'Flip to the reverse lens. Watch for the tell.'][index]);
   set('start', index === 0 ? 'Start roll' : 'Open shutter');
   mark('ready');
@@ -415,7 +421,25 @@ function showFilm(selected = false) {
   const area = openDialog(selected ? 'Selected exposure' : 'Film roll');
   if (selected) {
     area.append(copyPhoto(prints[favorite]));
-    dialogueText(area, el('caption').textContent ?? '');
+    const note = dialogueText(area, el('caption').textContent ?? '');
+    const slot = deck.shots[favorite];
+    const taken = shots[favorite];
+    const middle = ([lo, hi]: readonly number[]) => (lo + hi) / 2;
+    const nearest = Math.abs(taken.tick - middle(slot.windows[0])) <= Math.abs(taken.tick - middle(slot.windows[1])) ? 0 : 1;
+    const ideal = reference(slot, nearest);
+    const comparison = dialogAction(area, 'See the editor’s frame', () => {
+      const showEditor = comparison.getAttribute('aria-pressed') !== 'true';
+      const image = showEditor ? reprint(deck, favorite, ideal, art) : copyPhoto(prints[favorite]);
+      image.setAttribute('aria-label', showEditor ? 'Editor’s reference photograph' : 'Your photograph');
+      area.querySelector('canvas')!.replaceWith(image);
+      comparison.setAttribute('aria-pressed', String(showEditor));
+      comparison.textContent = showEditor ? 'See your frame' : 'See the editor’s frame';
+      const delta = taken.tick - ideal.tick;
+      const difference = delta === 0 ? 'right at the peak' : (Math.abs(delta) / fps).toFixed(2) + 's ' + (delta > 0 ? 'after' : 'before') + ' the peak';
+      note.textContent = showEditor ? 'Editor’s frame at ' + (ideal.tick / fps).toFixed(2) + 's. ' +
+        (taken.timeout ? 'Your shutter timed out.' : 'Your shutter fired ' + difference + '.') : caption(slot, evaluate(slot, taken));
+    });
+    comparison.setAttribute('aria-pressed', 'false');
   } else {
     const photos = document.createElement('div');
     photos.className = 'dialog-photos';
@@ -429,6 +453,24 @@ function showFilm(selected = false) {
 function archive() {
   if (!desk) return;
   const area = openDialog('Edition archive');
+  const tomorrow = edition(dayAt(1, desk.edition.day));
+  dialogueText(area, 'Next at 00:00 UTC · ' + venues[tomorrow.venue]);
+  const front = desk.frontPage;
+  if (front?.status === 'winner') {
+    const winner = dialogAction(area, 'Read yesterday’s front page', async () => {
+      const issue = openDialog(front.title ?? 'Yesterday’s front page');
+      dialogueText(issue, 'Photo by u/' + front.username + ' · ' + front.day);
+      const back = dialogAction(issue, 'Back to archive', archive);
+      try {
+        const previous = edition(front.day);
+        const assets = await loadArt(previous, front.shot);
+        const image = reprint(previous, front.shot, front.exposure, assets);
+        image.setAttribute('aria-label', 'Winning photograph by ' + front.username);
+        if (issue.contains(back)) issue.prepend(image);
+      } catch { if (issue.contains(back)) dialogueText(issue, 'The photograph could not be loaded.'); }
+    });
+    winner.className = 'text-button';
+  }
   const items = [desk.edition, ...desk.archive];
   items.forEach((value, index) => {
     const row = document.createElement('div');
@@ -488,13 +530,38 @@ async function publish() {
     }
     return;
   }
-  button('publish').disabled = true;
-  try {
-    run.share = await request<Published>('publish', { day: run.day, shot: favorite });
-    writeLocal(deskKey, { ...desk, run });
-    saveMessage = 'Your scoop was filed.';
-  } catch (error) { saveMessage = errorMessage(error); }
-  resultStatus();
+  const selected = favorite;
+  const source = run;
+  const area = openDialog('File your front-page pick');
+  const shot = deck.shots[selected];
+  const options = scoopHeadlines(shot, evaluate(shot, shots[selected]));
+  const label = document.createElement('label');
+  label.className = 'headline-field';
+  label.textContent = 'Choose your headline';
+  const menu = document.createElement('select');
+  for (const title of options) menu.add(new Option(title));
+  label.append(menu);
+  area.append(copyPhoto(prints[selected]), label);
+  dialogueText(area, 'Your headline goes in a spoiler-tagged comment. The top-scoring scoop puts its photo on tomorrow’s front page.');
+  const confirm = dialogAction(area, 'Post my scoop', async () => {
+    confirm.disabled = true;
+    button('publish').disabled = true;
+    try {
+      source.share = await request<Published>('publish', { day: source.day, shot: selected, angle: menu.selectedIndex });
+      if (desk.edition.day === source.day) {
+        desk.run = source;
+        writeLocal(deskKey, desk);
+      }
+      if (run?.id === source.id) {
+        run.share = source.share;
+        saveMessage = 'Filed for tomorrow’s front page.';
+      }
+      if (area.contains(confirm)) modal.close();
+    } catch (error) {
+      if (area.contains(confirm)) dialogueText(area, errorMessage(error));
+      confirm.disabled = false;
+    } finally { resultStatus(); }
+  });
 }
 
 async function join() {

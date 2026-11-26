@@ -458,11 +458,20 @@ h1 span {
   align-items: center;
   gap: 6px;
 }
-.lock-badge i {
-  width: 8px;
-  height: 8px;
-  border: 1.5px solid currentColor;
-  transform: rotate(45deg);
+.timing-track {
+  position: relative;
+  width: 44px;
+  height: 5px;
+  border-radius: 1px;
+  background: linear-gradient(to right, #66816c 41%, #e7ffc8 41% 59%, #66816c 59%);
+}
+.timing-track i {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 11px;
+  background: white;
+  outline: 1px solid #243528;
 }
 .ready-card {
   position: absolute;
@@ -786,9 +795,8 @@ h1 span {
   color: #674c45;
 }
 .photo-detail {
-  width: 44px;
-  flex: 0 0 44px;
-  font-size: 1.1rem;
+  flex: 0 0 auto;
+  font-size: .72rem;
 }
 .stats {
   display: grid;
@@ -1058,4 +1066,20 @@ dialog::backdrop {
   to {
     margin-left: 12px;
   }
+}
+
+.headline-field {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.headline-field select {
+  min-height: 44px;
+  width: 100%;
+  padding-inline: 8px;
+  font: inherit;
+  background: var(--ivory);
+  color: var(--ink);
 }

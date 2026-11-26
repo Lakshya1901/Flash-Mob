@@ -15,6 +15,8 @@ npm run preview
 Open http://127.0.0.1:3000/preview.html and choose **Open viewfinder**. The local demo defaults to November 25, 2026 UTC and supplies a mock subreddit, player and voting data. It resets when you stop the process. Open `/preview.html?as=SecondReporter` in a separate browser profile to simulate another player. Choose a port and edition date with `npm run preview -- 4173 2026-11-25`.
 
 - Drag the scene or hold an arrow key to pan. Press Space or the shutter button to take the photo.
+- Once focused, shoot as the timing needle crosses the center mark. After the roll, choose **Compare** on any photo to see the editor’s frame and how early or late you fired.
+- Pick one exposure and one of two headlines. Preview it before filing your spoiler-tagged comment. Reddit comment scores select the next front-page photograph. Open the archive to read yesterday’s winning photo and byline.
 - Arm the flash with the Flash button or F. Follow the lens cue on the third assignment.
 - Use Film Roll to inspect photos and pause. The Archive has the five previous editions. Practice and archive rolls are unranked.
 

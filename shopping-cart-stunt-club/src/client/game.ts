@@ -2,7 +2,7 @@ import { navigateTo, showForm } from '@devvit/web/client';
 import { dayAt, demoDay, edition, parseCustom, reference } from '../shared/course.ts';
 import { approachTicks, cargoInfo, cargos, cherryPosition, create, fps, geometry, replay, step,
   type Cargo, type Course, type Event, type Lean, type Result, type Stunt } from '../shared/physics.ts';
-import type { Bootstrap, Edition, Finish, Ghost, Heat, Receipt, Roll, ScoreRow, Start, Standing } from '../shared/contracts.ts';
+import type { Bootstrap, Challenge, Edition, Finish, Ghost, Heat, Receipt, Roll, ScoreRow, Start, Standing, Trial } from '../shared/contracts.ts';
 import { el, errorMessage, isLocal, loadDesk, readLocal, request, RequestError, writeLocal } from './api.ts';
 import { loadArt, paint, windLabel } from './scene.ts';
 import { Sound } from './sound.ts';
@@ -34,6 +34,7 @@ let desk: Bootstrap;
 let art: Awaited<ReturnType<typeof loadArt>>;
 let activeEdition: Edition;
 let course: Course;
+let rival: Challenge | undefined;
 let setup: ReturnType<typeof geometry>;
 let mode: Mode;
 let view: Stage = 'loading';
@@ -54,6 +55,7 @@ let slowAt = 0;
 let inSlowMotion = false;
 let pulse: Lean = 0;
 let hint = !readLocal<boolean>('lean-hint');
+let testDrive: { course: Course; trial: Trial; score: number } | undefined;
 let editorCourse: Course | undefined;
 let flushInFlight: Promise<boolean> | undefined;
 let retryTimer: number | undefined;
@@ -143,9 +145,10 @@ function ready(deck: Edition, newMode: Mode, customCourse?: Course) {
   progress = 0;
   neutral();
   const real = mode === 'ranked' || (mode === 'practice' && deck.day === desk.edition.day) ? desk.ghosts : [];
-  ghosts = samples(course, real);
+  rival = mode === 'custom' ? desk.challenge :
+    mode === 'archive' && deck.day === dayAt(-1, desk.edition.day) ? desk.yesterday : undefined;
+  ghosts = rival ? [rival.ghost] : samples(course, real);
   heat = real.length || mode === 'ranked' ? desk.heat : [];
-  if (!heat.length) heat = [{ bin: Math.floor((setup.center - 76) / 45), count: 1 }];
   const shownDate = deck.day.slice(5).replace('-', '/');
   set('day-tag', mode === 'custom' || mode === 'test' ? 'CUSTOM STUNT' : 'DAY ' + deck.number + ' · ' + shownDate);
   set('goal', cargoInfo[course.cargo].goal);
@@ -154,7 +157,9 @@ function ready(deck: Edition, newMode: Mode, customCourse?: Course) {
   hide('ghost-lab', !ghosts.some((ghost) => ghost.demo));
   set('pad-title', 'Launch cart');
   set('pad-sub', 'Press either side');
-  set('cue', 'Hold to tilt. Release to level out.');
+  set('cue', rival ? 'Race u/' + rival.ghost.name + ' · Target ' + rival.score.toLocaleString() :
+    course.bank ? 'Third star · Bank ' + (course.bank < 0 ? 'left' : 'right') + ' in the air. ' + cargoInfo[course.cargo].bonus + '.' :
+    'Hold to tilt. Release to level out. ' + cargoInfo[course.cargo].bonus + ' for ★★★.');
   set('run-meta', summary());
   setStage('ready');
   render();
@@ -289,26 +294,40 @@ function receiptDetails() {
   if (!finished) return;
   const points = finished.score.toLocaleString();
   set('score', points);
-  set('best', desk.best ? desk.best.toLocaleString() : '—');
+  set('best-label', rival ? 'Rival target' : 'Personal best');
+  set('best', rival ? rival.score.toLocaleString() : desk.best ? desk.best.toLocaleString() : '—');
   set('streak', desk.streak + (desk.streak === 1 ? ' day' : ' days'));
   set('percentile', standing ? (standing.count === 1 ? 'First driver' : standing.percentile + '%') : '—');
   set('result-status', saveError || (mode === 'ranked' && !official?.result ? 'Saving your score…' : ''));
   const offeredRetry = mode === 'ranked' && !!official && !official.result && !!saveError;
-  button('share').disabled = mode !== 'ranked' || (!official?.result && !offeredRetry) || posting;
-  set('share', offeredRetry ? 'Retry saving score' : share ? 'Open score comment' : 'Share to comments');
+  const canShare = mode === 'custom' ? desk.signedIn : mode === 'ranked' && (!!official?.result || offeredRetry);
+  button('share').disabled = !canShare || posting;
+  set('share', offeredRetry ? 'Retry saving score' : share ? 'Open score comment' : mode === 'custom' ? 'Reply to creator' : 'Share to comments');
   const label = mode === 'ranked' && !desk.remaining ? 'Practice again' : mode === 'test' ? 'Back to creator' :
     mode === 'archive' ? 'Replay archive' : 'Try again';
   set('retry', label);
+  hide('creator', !!desk.custom);
   button('creator').disabled = !desk.unlocked || !!desk.custom;
 }
 
 function end(result: Result) {
   finished = result;
+  if (mode === 'test') testDrive = { course, trial: { events: events.slice(), tick: result.tick }, score: result.score };
   set('receipt-ed', summary());
   set('receipt-cargo', cargoInfo[course.cargo].name);
   set('result-title', result.reason === 'wreck' ? 'Wipeout receipt' : 'Stunt receipt');
-  const bonusMiss = course.cargo === 'cake' ? 'Cake survived. The cherry got away.' : cargoInfo[course.cargo].bonus + ' for a third star.';
+  const bonusMiss = course.bank && !stunt.banked ? 'Cargo safe. Hold ' + (course.bank < 0 ? 'left' : 'right') +
+    ' in midair until the bank registers.' : course.cargo === 'cake' ? 'Cake survived. The cherry got away.' : cargoInfo[course.cargo].bonus + ' for a third star.';
   set('verdict', result.reason === 'bonus' ? bonusMiss : verdicts[result.reason]);
+  if (rival) {
+    const gap = result.score - rival.score;
+    const driver = 'u/' + rival.ghost.name;
+    const margin = Math.abs(gap).toLocaleString() + (Math.abs(gap) === 1 ? ' point' : ' points');
+    set('verdict', gap === 0 ? 'You tied ' + driver + '!' : gap > 0 ? 'You beat ' + driver + ' by ' + margin + '!' : margin + ' behind ' + driver + '.');
+  } else if (result.reason === 'wreck') {
+    const tilted = stunt.angle > 0 ? 'right' : 'left';
+    set('verdict', 'Landed at ' + Math.round(stunt.landingTilt * 180 / Math.PI) + '°. Tap ' + tilted + ' to level the wheels before touchdown.');
+  }
   const slots = el('result-stars');
   slots.setAttribute('aria-label', result.stars + ' of 3 stars');
   [...slots.children].forEach((slot, i) => slot.classList.toggle('earned', i < result.stars));
@@ -339,6 +358,11 @@ function simFrame(at: number) {
         const before = stunt;
         stunt = step(stunt, course, input, setup);
         if (stunt.tick < approachTicks && stunt.tick % 16 === 0) sound.play('rattle');
+        if (course.bank && stunt.flight === 1) set('cue', 'Hold ' + (course.bank < 0 ? 'left ←' : 'right →') + ' to bank');
+        if (stunt.banked && !before.banked) {
+          set('cue', 'Bank complete · Release to level out');
+          sound.play('bonus');
+        }
         if (stunt.boost && !before.boost) sound.play('boost');
         if (stunt.vy < 0 && before.vy >= 0 && stunt.flight) sound.play('apex');
         if (stunt.landed && !before.landed) {
@@ -361,12 +385,15 @@ function simFrame(at: number) {
 
 function dateMenu() {
   const root = open('Stunt archive');
+  const next = edition(dayAt(1, desk.edition.day));
+  paragraph(root, 'Next at 00:00 UTC · ' + cargoInfo[next.course.cargo].name);
   for (const [index, row] of [desk.edition, ...desk.archive].entries()) {
     const line = document.createElement('div');
     line.className = 'dialog-row';
     const copy = document.createElement('span');
     copy.textContent = index === 0 ? 'Today · ' + cargoInfo[row.course.cargo].name :
       row.day.slice(5) + ' · ' + cargoInfo[row.course.cargo].name;
+    if (index === 1 && desk.yesterday) copy.textContent += ' · Beat u/' + desk.yesterday.ghost.name;
     line.append(copy);
     const pick = action(line, index ? 'Play ' + row.day.slice(5) : 'Open today', () => {
       dialog.close();
@@ -483,10 +510,13 @@ function creator() {
 function previewCustom(pick: Course) {
   const root = open('Preview playable stunt');
   paragraph(root, 'Shopping Cart Stunt Club | ' + cargoInfo[pick.cargo].name + ' · Ramp ' + (pick.ramp + 1) + ' · ' + windLabel(pick));
+  const drive = testDrive?.course.seed === pick.seed ? testDrive : undefined;
+  paragraph(root, drive ? 'Drivers will race your ghost and try to beat ' + drive.score.toLocaleString() + ' points.' :
+    'This course will open for free practice. Test drive it first to include your ghost and score.');
   paragraph(root, 'Author · u/' + desk.driver);
   const confirm = action(root, 'Post playable stunt', () => {
     confirm.disabled = true;
-    void request<Receipt>('custom', pick).then((saved) => {
+    void request<Receipt>('custom', { ...pick, trial: drive?.trial }).then((saved) => {
       const posted = open('Playable stunt posted');
       paragraph(posted, 'Other drivers will open this exact course.');
       action(posted, 'Open playable stunt', () => safeNavigate(saved.url));
@@ -505,17 +535,23 @@ function safeNavigate(destination: string) {
 }
 
 async function shareScore() {
-  if (!official?.result || posting || mode !== 'ranked') return;
+  if (!finished || posting) return;
+  const currentRun = stunt;
+  const payload = mode === 'custom' && desk.signedIn ? { trial: { events, tick: finished.tick } } :
+    mode === 'ranked' && official?.result ? { day: official.day, id: official.id } : undefined;
+  if (!payload) return;
   if (share) return safeNavigate(share.url);
   const root = open('Share this stunt?');
-  paragraph(root, official.result.score.toLocaleString() + ' points · ' + official.result.stars + '/3 stars · ' + cargoInfo[course.cargo].name);
-  const selected = official;
+  paragraph(root, finished.score.toLocaleString() + ' points · ' + finished.stars + '/3 stars · ' + cargoInfo[course.cargo].name);
+  if (mode === 'custom') paragraph(root, 'Reply to this creator’s post with one verified score. Later attempts reopen your original comment.');
   const confirm = action(root, 'Share to comments', () => {
     posting = true; confirm.disabled = true;
-    void request<Receipt>('share', { day: selected.day, id: selected.id }).then((receipt) => {
-      share = receipt;
-      dialog.close();
-      saveError = 'Your score comment was posted.';
+    void request<Receipt>('share', payload).then((receipt) => {
+      if (stunt === currentRun) {
+        share = receipt;
+        saveError = 'Your score comment was posted.';
+      }
+      if (root.contains(confirm)) dialog.close();
     }).catch((error) => {
       paragraph(root, errorMessage(error));
       confirm.disabled = false;
@@ -593,7 +629,7 @@ button('retry').onclick = jumpAgain;
 button('creator').onclick = creator;
 button('leaderboard').onclick = () => void scoreboard();
 button('share').onclick = () => {
-  if (!official?.result && saveError) void flush();
+  if (mode === 'ranked' && !official?.result && saveError) void flush();
   else void shareScore();
 };
 button('join').onclick = () => void join();

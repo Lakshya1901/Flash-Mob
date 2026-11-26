@@ -12,7 +12,7 @@ export const cargoInfo = {
   melon: { name: 'Watermelon', goal: 'Land with the melon', bonus: 'Stop at pad center', radius: 20, gravity: 486, bounce: 0.37 },
 } satisfies Record<Cargo, { name: string; goal: string; bonus: string; radius: number; gravity: number; bounce: number }>;
 
-export type Course = { v: 1; cargo: Cargo; ramp: number; wind: number; seed: number; offset: number };
+export type Course = { v: 1; cargo: Cargo; ramp: number; wind: number; seed: number; offset: number; bank?: -1 | 1 };
 export type Lean = -1 | 0 | 1;
 export type Event = [tick: number, lean: Lean];
 export type Pose = [tick: number, x: number, y: number, angle: number, wheel: number];
@@ -20,6 +20,7 @@ type Body = { x: number; y: number; vx: number; vy: number };
 export type Result = { score: number; stars: number; quality: number; reason: 'wreck' | 'outside' | 'cargo' | 'bonus' | 'perfect'; tick: number; impact: number };
 export type Stunt = Body & {
   tick: number; angle: number; spin: number; wheel: number; lean: Lean; flight: number; landed: number;
+  bankTurn: number; banked: boolean;
   cargo: Body; cherry?: Body; cherryState: 'attached' | 'air' | 'caught' | 'lost';
   escaped: boolean; leftRim: boolean; condition: number; boost: boolean; airSpeed: number; landingTilt: number;
   impact: number; impactSpeed: number; rollFrames: number; result?: Result;
@@ -52,7 +53,7 @@ export function create(course: Course): Stunt {
   return {
     tick: 0, x: 64, y: rideHeight, vx: 0, vy: 0, angle: 0, spin: 0, wheel: 0, lean: 0, flight: 0, landed: 0,
     cargo: { x: 64, y: rideHeight + cargoInfo[course.cargo].radius + 2, vx: 0, vy: 0 },
-    cherryState: 'attached', escaped: false, leftRim: false, condition: 1, boost: false, airSpeed: 0, landingTilt: 0,
+    bankTurn: 0, banked: false, cherryState: 'attached', escaped: false, leftRim: false, condition: 1, boost: false, airSpeed: 0, landingTilt: 0,
     impact: -1, impactSpeed: 0, rollFrames: 0,
   };
 }
@@ -163,11 +164,12 @@ function finish(s: Stunt, course: Course, g: ReturnType<typeof geometry>, wreck 
     course.cargo === 'bowl' ? s.condition >= 0.85 :
     course.cargo === 'eggs' ? s.landingTilt <= 0.075 && s.impactSpeed < 680 :
     course.cargo === 'melon' ? precise && !s.leftRim && s.condition >= 0.92 : precise && s.condition >= 0.9;
-  const stars = Number(planted) + Number(cargo) + Number(cargo && bonus);
+  const thirdStar = bonus && (!course.bank || s.banked);
+  const stars = Number(planted) + Number(cargo) + Number(cargo && thirdStar);
   const softness = 1 - clamp((s.impactSpeed - 300) / 350 + s.landingTilt * .72, 0, 1);
   const centering = 1 - clamp(Math.abs(s.impact + 57 - g.center) / g.half, 0, 1);
   const quality = stars ? Math.round(99 * (softness + centering) / 2) : 0;
-  const reason = wreck ? 'wreck' : !planted ? 'outside' : !cargo ? 'cargo' : !bonus ? 'bonus' : 'perfect';
+  const reason = wreck ? 'wreck' : !planted ? 'outside' : !cargo ? 'cargo' : !thirdStar ? 'bonus' : 'perfect';
   return { stars, score: 1000 * stars + quality, quality, reason, tick: s.tick, impact: s.impact };
 }
 
@@ -194,6 +196,10 @@ export function step(state: Stunt, course: Course, input: Lean, g = geometry(cou
     s.flight++;
     s.spin += (-6.6 * input - 5.85 * (s.angle - course.wind * .012) - 2.55 * s.spin) * stepTime;
     s.angle += s.spin * stepTime;
+    if (course.bank && !s.banked) {
+      s.bankTurn = input === course.bank ? s.bankTurn + Math.max(0, (state.angle - s.angle) * input) : 0;
+      s.banked = s.bankTurn >= .075;
+    }
     moveBody(s, g.drift, -g.gravity);
     if (Math.min(contact(s, -1), contact(s, 1)) < 0) {
       s.impact = s.x;
