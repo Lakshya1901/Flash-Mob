@@ -14,6 +14,21 @@ export class RedisStore implements Store {
     return redis.zCard(key);
   }
 
+  async scoreCounts(key: string, score: number) {
+    const limit = { offset: 0, count: 1 };
+    const [count, [firstAtScore], [firstAbove]] = await Promise.all([
+      redis.zCard(key),
+      redis.zRange(key, score, '+inf', { by: 'score', limit }),
+      redis.zRange(key, '(' + score, '+inf', { by: 'score', limit }),
+    ]);
+    const [low, high] = await Promise.all([
+      firstAtScore && redis.zRank(key, firstAtScore.member),
+      firstAbove && redis.zRank(key, firstAbove.member),
+    ]);
+    return { count, below: firstAtScore ? Math.min(count, low ?? 0) : count,
+      above: high === undefined ? 0 : Math.max(0, count - high) };
+  }
+
   async change<T>(keys: string[], fn: (values: (string | undefined)[]) => Change<T>) {
     for (let attempt = 0; attempt < 7; attempt++) {
       const txn = await redis.watch(...keys);

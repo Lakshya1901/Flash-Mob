@@ -66,7 +66,7 @@ export class Daily {
       custom: viewer.post, author: viewer.author,
       challenge: viewer.post && viewer.author ? verifyTrial(viewer.post, viewer.trial, viewer.author)?.challenge : undefined, driver: viewer.username, identity: viewer.id, subreddit: viewer.subreddit, signedIn: !!viewer.id,
       remaining: maximum - rolls.length, streak: streak(profile, day), best: profile?.best ?? 0,
-      unlocked: rolls.some((roll) => !!roll.result), active: rolls.find((roll) => !roll.result), latest: rolls.findLast((roll) => !!roll.result) };
+      unlocked: rolls.some((roll) => !!roll.result), active: rolls.find((roll) => !roll.result) };
   }
 
   async start(viewer: Viewer): Promise<Start> {
@@ -106,7 +106,8 @@ export class Daily {
       const roll = ledger?.rolls.find((run) => run.id === id);
       if (!roll || !ledger) throw new GameError('Start the stunt again from the daily hub.', 404);
       const previous = read<Player>(stored);
-      if (roll.result) return { result: { roll, remaining: maximum - ledger.rolls.length, player: previous } };
+      const dailyBest = () => Math.max(...ledger.rolls.map((row) => row.result?.score ?? 0));
+      if (roll.result) return { result: { roll, remaining: maximum - ledger.rolls.length, player: previous, best: dailyBest() } };
       if (day !== today && this.clock().getTime() >= Date.parse(today + 'T00:00:00Z') + graceMs) {
         throw new GameError('The previous daily edition has closed.', 409);
       }
@@ -133,19 +134,16 @@ export class Daily {
         if (existing) existing.count++;
         else current.heat.push({ bin, count: 1 });
       }
-      const best = Math.max(...ledger.rolls.map((row) => row.result?.score ?? 0));
-      return { result: { roll, remaining: maximum - ledger.rolls.length, player: identity }, writes: [
+      const best = dailyBest();
+      return { result: { roll, remaining: maximum - ledger.rolls.length, player: identity, best }, writes: [
         { key, value: ledger }, { key: player, value: identity }, { key: feed, value: current },
         { key: boardKey(day), add: { member: viewer.id, score: best } },
       ] };
     });
-    const board = await this.store.range(boardKey(day), 0, -1, { reverse: true });
-    const score = board.find((row) => row.member === viewer.id)?.score ?? result.roll.result!.score;
-    const below = board.filter((item) => item.score < score).length;
-    const above = board.filter((item) => item.score > score).length;
-    return { roll: result.roll, remaining: result.remaining, best: result.player?.best ?? score,
-      streak: streak(result.player, today), standing: { rank: above + 1, count: board.length,
-        percentile: board.length > 1 ? Math.round(100 * below / (board.length - 1)) : 0 } };
+    const { count, below, above } = await this.store.scoreCounts(boardKey(day), result.best);
+    return { roll: result.roll, remaining: result.remaining, best: result.player?.best ?? result.best,
+      streak: streak(result.player, today), standing: { rank: above + 1, count,
+        percentile: count > 1 ? Math.round(100 * below / (count - 1)) : 0 } };
   }
 
   async standings() {

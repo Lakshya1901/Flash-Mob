@@ -23,12 +23,6 @@ const reducesMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const keys = new Map<string, Lean>();
 const held = new Map<number, Lean>();
 const localDay = isLocal() ? demoDay : dayAt();
-const verdicts = {
-  wreck: 'The parking lot won this round.',
-  outside: 'You landed beyond the stripes.',
-  cargo: 'Cart’s upright. Cargo’s gone.',
-  perfect: 'Three stars. The club is impressed.',
-};
 
 let desk: Bootstrap;
 let art: Awaited<ReturnType<typeof loadArt>>;
@@ -50,6 +44,7 @@ let share: Receipt | undefined;
 let posting = false;
 let joined = false;
 let lastTime = 0;
+let animation: number | undefined;
 let progress = 0;
 let slowAt = 0;
 let inSlowMotion = false;
@@ -71,6 +66,7 @@ function summary() {
 
 function setStage(value: Stage) {
   view = value;
+  syncAnimation();
   stage.dataset.state = value;
   hide('run', value === 'result');
   hide('result', value !== 'result');
@@ -80,15 +76,22 @@ function setStage(value: Stage) {
   stage.classList.toggle('tap-hint', hint && value === 'ready');
 }
 
+const demoDrivers = ['Rita Roll', 'Crate Eddie', 'Mina Wheels'];
+let demoCache: { key: string; ghosts: Ghost[] } | undefined;
+
 function samples(deck: Course, actual: Ghost[]) {
-  if (actual.length >= 3) return actual.slice(0, 4);
-  const referenceTrace = reference(deck) ?? [];
-  const demos: Ghost[] = [
-    { name: 'Rita Roll', actor: 'demo-rita', demo: true, poses: replay(deck, referenceTrace, true).poses },
-    { name: 'Crate Eddie', actor: 'demo-eddie', demo: true, poses: replay(deck, [[74, 1], [96, 0]], true).poses },
-    { name: 'Mina Wheels', actor: 'demo-mina', demo: true, poses: replay(deck, [[88, -1], [104, 0]], true).poses },
-  ];
-  return [...actual, ...demos.slice(0, 3 - actual.length)];
+  const needed = 3 - actual.length;
+  if (needed <= 0) return actual.slice(0, 4);
+  const key = [deck.v, deck.cargo, deck.ramp, deck.wind, deck.seed, deck.offset, deck.bank].join('/');
+  if (demoCache?.key !== key) demoCache = { key, ghosts: [] };
+  const demos = demoCache.ghosts;
+  while (demos.length < needed) {
+    const i = demos.length;
+    const trace: Event[] = i === 0 ? reference(deck) ?? [] :
+      i === 1 ? [[74, 1], [96, 0]] : [[88, -1], [104, 0]];
+    demos.push({ name: demoDrivers[i], actor: 'demo-' + i, demo: true, poses: replay(deck, trace, true).poses });
+  }
+  return [...actual, ...demos.slice(0, needed)];
 }
 
 function lean(): Lean {
@@ -114,7 +117,7 @@ function neutral() {
 }
 
 function render() {
-  paint(canvas, art, course, stunt, stunt.tick ? ghosts : [], heat, reducesMotion.matches);
+  paint(canvas, art, course, stunt, setup, stunt.tick ? ghosts : [], heat, reducesMotion.matches);
   stage.dataset.tick = String(stunt.tick);
   stage.dataset.angle = String(stunt.angle);
   stage.dataset.lean = String(stunt.lean);
@@ -147,14 +150,13 @@ function ready(deck: Edition, newMode: Mode, customCourse?: Course) {
   const real = mode === 'ranked' || (mode === 'practice' && deck.day === desk.edition.day) ? desk.ghosts : [];
   rival = mode === 'custom' ? desk.challenge :
     mode === 'archive' && deck.day === dayAt(-1, desk.edition.day) ? desk.yesterday : undefined;
-  ghosts = rival ? [rival.ghost] : samples(course, real);
+  ghosts = rival ? [rival.ghost] : real;
   heat = real.length || mode === 'ranked' ? desk.heat : [];
   const shownDate = deck.day.slice(5).replace('-', '/');
   set('day-tag', mode === 'custom' || mode === 'test' ? 'CUSTOM STUNT' : 'DAY ' + deck.number + ' · ' + shownDate);
   set('goal', cargoInfo[course.cargo].goal);
   set('wind', windLabel(course));
-  set('ghost-lab', mode === 'ranked' && desk.heat.length ? 'Demo drivers labeled' : 'Demo traffic');
-  hide('ghost-lab', !ghosts.some((ghost) => ghost.demo));
+  hide('ghost-lab', true);
   set('pad-title', 'Launch cart');
   set('pad-sub', 'Press either side');
   set('cue', rival ? 'Race u/' + rival.ghost.name + ' · Target ' + rival.score.toLocaleString() :
@@ -171,6 +173,7 @@ function open(title: string) {
   set('dialog-title', title);
   area.replaceChildren();
   if (!dialog.open) dialog.showModal();
+  syncAnimation();
   return area;
 }
 
@@ -220,7 +223,7 @@ async function launch(first: Lean) {
       }
       official = start.roll;
       mode = official ? 'ranked' : 'practice';
-      ghosts = samples(course, start.ghosts);
+      ghosts = start.ghosts;
       if (start.heat.length) heat = start.heat;
     } catch (error) {
       setStage('ready');
@@ -231,6 +234,9 @@ async function launch(first: Lean) {
       return;
     }
   }
+  if (!rival) ghosts = samples(course, ghosts);
+  set('ghost-lab', mode === 'ranked' && desk.heat.length ? 'Demo drivers labeled' : 'Demo traffic');
+  hide('ghost-lab', !ghosts.some((ghost) => ghost.demo));
   set('run-meta', summary());
   set('cue', '');
   set('pad-title', 'Hold to lean');
@@ -310,23 +316,42 @@ function receiptDetails() {
   button('creator').disabled = !desk.unlocked || !!desk.custom;
 }
 
+function landingAdvice(result: Result) {
+  if (result.reason === 'perfect') return 'Three stars. Cart, cargo and bonus secured.';
+  const tilt = Math.round(stunt.landingTilt * 180 / Math.PI);
+  if (result.reason === 'wreck') {
+    const correction = stunt.angle > 0 ? 'right' : 'left';
+    return 'Landing star missed at ' + tilt + '°. Tap ' + correction + ' before touchdown to level the wheels.';
+  }
+  if (result.reason === 'outside') {
+    const correction = Math.abs(stunt.x - setup.center) + 50 < setup.half ?
+      'Release the lean sooner so both wheels settle.' :
+      stunt.x > setup.center ? 'Skip the ramp boost to land shorter.' :
+        'Tap a lean button at the ramp edge to launch farther.';
+    return 'Landing star missed. ' + correction;
+  }
+  if (result.reason === 'cargo') {
+    return 'Cargo star missed. Release the lean sooner for a steadier landing.';
+  }
+  if (course.bank && !stunt.banked) {
+    return 'Bonus star missed. Hold ' + (course.bank < 0 ? 'left' : 'right') + ' in midair until the bank registers.';
+  }
+  return 'Bonus star missed. ' + cargoInfo[course.cargo].bonus + '.';
+}
+
 function end(result: Result) {
   finished = result;
   if (mode === 'test') testDrive = { course, trial: { events: events.slice(), tick: result.tick }, score: result.score };
   set('receipt-ed', summary());
   set('receipt-cargo', cargoInfo[course.cargo].name);
   set('result-title', result.reason === 'wreck' ? 'Wipeout receipt' : 'Stunt receipt');
-  const bonusMiss = course.bank && !stunt.banked ? 'Cargo safe. Hold ' + (course.bank < 0 ? 'left' : 'right') +
-    ' in midair until the bank registers.' : course.cargo === 'cake' ? 'Cake survived. The cherry got away.' : cargoInfo[course.cargo].bonus + ' for a third star.';
-  set('verdict', result.reason === 'bonus' ? bonusMiss : verdicts[result.reason]);
+  set('verdict', landingAdvice(result));
+  hide('rival-verdict', !rival);
   if (rival) {
     const gap = result.score - rival.score;
     const driver = 'u/' + rival.ghost.name;
     const margin = Math.abs(gap).toLocaleString() + (Math.abs(gap) === 1 ? ' point' : ' points');
-    set('verdict', gap === 0 ? 'You tied ' + driver + '!' : gap > 0 ? 'You beat ' + driver + ' by ' + margin + '!' : margin + ' behind ' + driver + '.');
-  } else if (result.reason === 'wreck') {
-    const tilted = stunt.angle > 0 ? 'right' : 'left';
-    set('verdict', 'Landed at ' + Math.round(stunt.landingTilt * 180 / Math.PI) + '°. Tap ' + tilted + ' to level the wheels before touchdown.');
+    set('rival-verdict', gap === 0 ? 'You tied ' + driver + '!' : gap > 0 ? 'You beat ' + driver + ' by ' + margin + '!' : margin + ' behind ' + driver + '.');
   }
   const slots = el('result-stars');
   slots.setAttribute('aria-label', result.stars + ' of 3 stars');
@@ -343,7 +368,18 @@ function end(result: Result) {
   }
 }
 
+function syncAnimation() {
+  if (view === 'active' && !dialog.open && !document.hidden) {
+    animation ??= requestAnimationFrame(simFrame);
+  } else {
+    if (animation !== undefined) cancelAnimationFrame(animation);
+    animation = undefined;
+    lastTime = 0;
+  }
+}
+
 function simFrame(at: number) {
+  animation = undefined;
   if (view === 'active' && !dialog.open && !document.hidden) {
     const nowSlow = at < slowAt;
     if (lastTime) progress += Math.min(130, at - lastTime) * (nowSlow ? .48 : 1);
@@ -379,21 +415,29 @@ function simFrame(at: number) {
       render();
       if (stunt.result) end(stunt.result);
     }
-  } else lastTime = 0;
-  requestAnimationFrame(simFrame);
+  }
+  syncAnimation();
 }
 
 function dateMenu() {
   const root = open('Stunt archive');
   const next = edition(dayAt(1, desk.edition.day));
   paragraph(root, 'Next at 00:00 UTC · ' + cargoInfo[next.course.cargo].name);
+  const previous = desk.archive[0];
+  if (desk.yesterday && previous) {
+    const target = desk.yesterday;
+    paragraph(root, 'Yesterday’s leader · u/' + target.ghost.name + ' · ' + target.score.toLocaleString() + ' pts');
+    action(root, 'Race yesterday’s leader', () => {
+      dialog.close();
+      ready(previous, 'archive');
+    });
+  }
   for (const [index, row] of [desk.edition, ...desk.archive].entries()) {
     const line = document.createElement('div');
     line.className = 'dialog-row';
     const copy = document.createElement('span');
     copy.textContent = index === 0 ? 'Today · ' + cargoInfo[row.course.cargo].name :
       row.day.slice(5) + ' · ' + cargoInfo[row.course.cargo].name;
-    if (index === 1 && desk.yesterday) copy.textContent += ' · Beat u/' + desk.yesterday.ghost.name;
     line.append(copy);
     const pick = action(line, index ? 'Play ' + row.day.slice(5) : 'Open today', () => {
       dialog.close();
@@ -625,6 +669,7 @@ button('mute').onclick = () => {
 button('mute').setAttribute('aria-pressed', String(sound.muted));
 button('mute').setAttribute('aria-label', sound.muted ? 'Unmute audio' : 'Mute audio');
 button('close').onclick = () => { dialog.close(); if (view === 'active') sound.unlock(); };
+dialog.addEventListener('close', syncAnimation);
 button('retry').onclick = jumpAgain;
 button('creator').onclick = creator;
 button('leaderboard').onclick = () => void scoreboard();
@@ -641,7 +686,7 @@ document.addEventListener('visibilitychange', () => {
   } else if (desk && navigator.onLine) {
     void flush();
   }
-  lastTime = 0;
+  syncAnimation();
 });
 window.addEventListener('blur', neutral);
 window.addEventListener('online', () => { if (desk) void flush(); });
@@ -657,5 +702,4 @@ async function init() {
   if (saved) void flush();
 }
 setStage('loading');
-requestAnimationFrame(simFrame);
 void init().catch((error) => { set('cue', errorMessage(error)); });

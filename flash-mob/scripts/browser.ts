@@ -5,7 +5,7 @@ import { chromium, type Page } from 'playwright-core';
 import { dayAt, demoDay, edition, reference } from '../src/shared/roll.ts';
 import type { Bootstrap, Run } from '../src/shared/contracts.ts';
 
-const evidence = 'evidence/m3';
+const evidence = process.env.FLASH_EVIDENCE_DIR ?? 'evidence/m3';
 const plan = edition(demoDay);
 const server = spawn(process.execPath, ['--import', 'tsx', 'scripts/local.ts', '0', demoDay], {
   env: { ...process.env, FLASH_TEST_CONTROLS: '1' }, stdio: ['ignore', 'pipe', 'inherit'],
@@ -102,6 +102,25 @@ try {
         !message.text().includes('ERR_FAILED')) errors.push(message.text());
     });
   };
+  const novice = await browser.newPage({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true });
+  watch(novice);
+  await novice.goto(endpoint + '/game.html?as=NewPhotographer');
+  await controls(novice, 'Practice a shot').tap();
+  await controls(novice, 'Take photo').tap();
+  await novice.getByText(/clue is right of center/).waitFor();
+  await controls(novice, 'Try the practice shot again').tap();
+  await touchAim(novice, plan.shots[0].center);
+  await novice.getByText('Shoot now', { exact: true }).waitFor();
+  await novice.screenshot({ path: evidence + '/flash-practice.png', animations: 'disabled' });
+  await controls(novice, 'Take photo').tap();
+  await novice.getByText(/You caught it/).waitFor();
+  await controls(novice, 'Back to today’s roll').tap();
+  await ready(novice);
+  assert.equal((await localCall(novice, '/api/bootstrap') as Bootstrap).run, undefined);
+  await start(novice);
+  await novice.locator('[data-stage=active]').waitFor();
+  assert.equal((await localCall(novice, '/api/bootstrap') as Bootstrap).run?.shots.length, 0);
+  await novice.close();
   watch(page);
   await page.goto(endpoint + '/preview.html?as=LocalPilot');
   await page.getByText(/ED. 25/).waitFor();

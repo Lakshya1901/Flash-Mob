@@ -28,17 +28,19 @@
           <div class="focus-target" id="focus" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
           <div class="scene-label"><span class="record-dot"></span><span id="venue">THE BALLROOM</span><span id="lens-label">FWD</span></div>
           <span class="cue" id="cue" hidden></span>
-          <span class="lock-badge" id="lock-label" hidden><span id="lock-text">Focus locked</span><span class="timing-track" aria-hidden="true"><i id="timing-needle"></i></span></span>
+          <span class="lock-badge" id="lock-label" hidden><span id="lock-text">Focus locked</span><span class="timing-track" id="timing-track" aria-hidden="true"><i id="timing-needle"></i></span></span>
           <article class="ready-card" id="ready">
             <span class="eyebrow" id="mode-label">Today’s roll</span>
             <h3 id="ready-title">On assignment</h3>
             <p id="ready-instructions">Drag to pan. Shoot when the focus locks.</p>
             <button class="button red" id="start">Loading viewfinder…</button>
+            <button class="text-button lesson-link" id="lesson" hidden>Practice a shot</button>
           </article>
           <div class="print-card" id="print" hidden>
             <div id="developing"></div>
             <p id="print-caption"></p>
             <button class="button red" id="advance">Next assignment <span aria-hidden="true">→</span></button>
+            <button class="text-button lesson-link" id="finish-lesson" hidden>Back to today’s roll</button>
           </div>
           <div class="shutter-bloom" aria-hidden="true"></div>
         </div>

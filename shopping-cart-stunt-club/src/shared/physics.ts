@@ -22,7 +22,7 @@ export type Stunt = Body & {
   tick: number; angle: number; spin: number; wheel: number; lean: Lean; flight: number; landed: number;
   bankTurn: number; banked: boolean;
   cargo: Body; cherry?: Body; cherryState: 'attached' | 'air' | 'caught' | 'lost';
-  escaped: boolean; leftRim: boolean; condition: number; boost: boolean; airSpeed: number; landingTilt: number;
+  escaped: boolean; leftRim: boolean; condition: number; boost: boolean; landingTilt: number;
   impact: number; impactSpeed: number; rollFrames: number; result?: Result;
 };
 
@@ -53,7 +53,7 @@ export function create(course: Course): Stunt {
   return {
     tick: 0, x: 64, y: rideHeight, vx: 0, vy: 0, angle: 0, spin: 0, wheel: 0, lean: 0, flight: 0, landed: 0,
     cargo: { x: 64, y: rideHeight + cargoInfo[course.cargo].radius + 2, vx: 0, vy: 0 },
-    bankTurn: 0, banked: false, cherryState: 'attached', escaped: false, leftRim: false, condition: 1, boost: false, airSpeed: 0, landingTilt: 0,
+    bankTurn: 0, banked: false, cherryState: 'attached', escaped: false, leftRim: false, condition: 1, boost: false, landingTilt: 0,
     impact: -1, impactSpeed: 0, rollFrames: 0,
   };
 }
@@ -189,7 +189,6 @@ export function step(state: Stunt, course: Course, input: Lean, g = geometry(cou
     if (s.tick === approachTicks) {
       s.vx = g.speed + (s.boost ? 17 : 0);
       s.vy = g.launch + (s.boost ? 25 : 0);
-      s.airSpeed = s.vy;
       s.spin = -input * 0.22;
     }
   } else if (!s.landed) {

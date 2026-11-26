@@ -2,7 +2,7 @@ import { gags, replay, type Assignment, type Camera, type Edition, type Exposure
 
 export const width = 720;
 export const height = 570;
-export const focusY = 318;
+const focusY = 318;
 const files = new Map<string, Promise<HTMLImageElement>>();
 
 function asset(file: string) {
@@ -38,8 +38,8 @@ function grainTexture() {
   return paperGrain = texture;
 }
 
-export async function loadArt(deck: Edition, selected?: number): Promise<Art> {
-  const shots = selected === undefined ? deck.shots : [deck.shots[selected]];
+export async function loadArt(deck: Edition, selected: number | readonly number[]): Promise<Art> {
+  const shots = typeof selected === 'number' ? [deck.shots[selected]] : selected.map(index => deck.shots[index]);
   const identities = [...new Set([2, ...shots.flatMap((shot) => [shot.actor, ...shot.company])])];
   const [room, figures] = await Promise.all([asset('venue-' + deck.venue + '.webp'),
     Promise.all(identities.map(async (id) => [id, await asset('cast-' + id + '.webp')] as const))]);
@@ -47,6 +47,23 @@ export async function loadArt(deck: Edition, selected?: number): Promise<Art> {
 }
 
 type Ctx = CanvasRenderingContext2D;
+const finishes = new WeakMap<Ctx, { glaze: CanvasGradient; lens: CanvasGradient; grain: CanvasPattern }>();
+
+function finishLayers(ctx: Ctx, texture: HTMLCanvasElement) {
+  const previous = finishes.get(ctx);
+  if (previous) return previous;
+  const glaze = ctx.createLinearGradient(0, 0, 0, height);
+  glaze.addColorStop(0, '#2e132648');
+  glaze.addColorStop(0.44, '#271b244d');
+  glaze.addColorStop(1, '#1b1322be');
+  const lens = ctx.createRadialGradient(width / 2, 283, 120, width / 2, 290, 492);
+  lens.addColorStop(0, '#200e2000');
+  lens.addColorStop(0.70, '#210d260e');
+  lens.addColorStop(1, '#1309199e');
+  const layers = { glaze, lens, grain: ctx.createPattern(texture, 'repeat')! };
+  finishes.set(ctx, layers);
+  return layers;
+}
 
 function ellipse(ctx: Ctx, x: number, y: number, rx: number, ry: number, fill: string, angle = 0) {
   ctx.fillStyle = fill;
@@ -82,15 +99,17 @@ function cover(ctx: Ctx, image: HTMLImageElement, w: number, h: number, x: numbe
   ctx.drawImage(image, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
 }
 
-function guest(ctx: Ctx, sprite: HTMLImageElement, x: number, y: number, h: number, angle: number, mirrored: boolean, glow: number) {
+function guest(ctx: Ctx, sprite: HTMLImageElement, x: number, y: number, h: number, angle: number, mirrored: boolean, glow: number | undefined) {
   const w = h * sprite.naturalWidth / sprite.naturalHeight;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
   if (mirrored) ctx.scale(-1, 1);
-  ctx.shadowColor = 'rgba(25, 13, 19, .54)';
-  ctx.shadowBlur = glow;
-  ctx.shadowOffsetY = 9;
+  if (glow !== undefined) {
+    ctx.shadowColor = 'rgba(25, 13, 19, .54)';
+    ctx.shadowBlur = glow;
+    ctx.shadowOffsetY = 9;
+  }
   ctx.drawImage(sprite, -w / 2, 0, w, h);
   ctx.restore();
 }
@@ -223,11 +242,7 @@ function scenery(ctx: Ctx, art: Art, venue: number, frame: Camera) {
       ellipse(ctx, x, 73 + (i * 71) % 295 + Math.sin(tick / 32 + i) * 10, 1.3, 1.8, '#e2ba77aa');
     }
   }
-  const glaze = ctx.createLinearGradient(0, 0, 0, height);
-  glaze.addColorStop(0, '#2e132648');
-  glaze.addColorStop(0.44, '#271b244d');
-  glaze.addColorStop(1, '#1b1322be');
-  ctx.fillStyle = glaze;
+  ctx.fillStyle = finishLayers(ctx, art.grain).glaze;
   ctx.fillRect(0, 0, width, height);
 }
 
@@ -235,7 +250,7 @@ export function targetX(frame: Camera) {
   return width / 2 + (frame.target - frame.pan) * (frame.reverse ? -0.57 : 0.57);
 }
 
-export function paint(canvas: HTMLCanvasElement, art: Art, deck: Edition, shot: Assignment, frame: Camera) {
+export function paint(canvas: HTMLCanvasElement, art: Art, deck: Edition, shot: Assignment, frame: Camera, live = false) {
   const ctx = canvas.getContext('2d', { alpha: false })!;
   const { tick, reverse, pan, flash, blocked, duck, progress } = frame;
   scenery(ctx, art, deck.venue, frame);
@@ -249,16 +264,16 @@ export function paint(canvas: HTMLCanvasElement, art: Art, deck: Edition, shot: 
     const farther = art.people.get(shot.company[i])!;
     const outer = (i === 1 ? -270 : 294) * hand;
     guest(ctx, farther, width / 2 + outer + (shot.center - pan) * 0.4 * hand + Math.sin(tick / 48 + i) * 12,
-      199 + i * 13, 347, Math.sin(tick / 35 + i) * 0.03, (i === 1) !== reverse, 7);
+      199 + i * 13, 347, Math.sin(tick / 35 + i) * 0.03, (i === 1) !== reverse, live ? undefined : 7);
   }
   const lead = art.people.get(shot.actor)!;
-  guest(ctx, art.people.get(shot.company[0])!, foilX, 125 + Math.sin(tick / 29) * 4, 470, -swing * 0.021, reverse, 11);
+  guest(ctx, art.people.get(shot.company[0])!, foilX, 125 + Math.sin(tick / 29) * 4, 470, -swing * 0.021, reverse, live ? undefined : 11);
   if (!flash && progress > 0 && progress < 0.85) {
     ctx.globalAlpha = 0.20;
-    guest(ctx, lead, leadX - 10 * hand, leadY, 500, 0.05 * hand, reverse, 0);
+    guest(ctx, lead, leadX - 10 * hand, leadY, 500, 0.05 * hand, reverse, live ? undefined : 0);
     ctx.globalAlpha = 1;
   }
-  guest(ctx, lead, leadX, leadY, 500, (0.038 * swing + progress * 0.045) * hand, reverse, 13);
+  guest(ctx, lead, leadX, leadY, 500, (0.038 * swing + progress * 0.045) * hand, reverse, live ? undefined : 13);
   if (reverse === shot.reverse && !duck) {
     const move = progress * 24;
     prop(ctx, gags[shot.gag].object, x + (16 - move) * hand, focusY - progress * 13, tick, progress);
@@ -272,21 +287,18 @@ export function paint(canvas: HTMLCanvasElement, art: Art, deck: Edition, shot: 
   }
   if (blocked) {
     const from = shot.windows.flatMap(([lo, hi]) => [lo - (shot.twist === 'waiter' ? 24 : 56), hi]).find((start) => tick >= start && tick - start <= 57) ?? tick;
-    guest(ctx, art.people.get(2)!, x + (tick - from - 12) * hand * 8, 99, 576, 0.05 * hand, reverse, 12);
+    guest(ctx, art.people.get(2)!, x + (tick - from - 12) * hand * 8, 99, 576, 0.05 * hand, reverse, live ? undefined : 12);
   }
   if (shot.twist === 'dim' && !flash) {
     ctx.fillStyle = 'rgba(34,13,40,.57)';
     ctx.fillRect(0, 0, width, height);
   }
   if (flash) bloom(ctx, width / 2, 300, 385, 'rgba(255,231,172,.24)');
-  const lens = ctx.createRadialGradient(width / 2, 283, 120, width / 2, 290, 492);
-  lens.addColorStop(0, '#200e2000');
-  lens.addColorStop(0.70, '#210d260e');
-  lens.addColorStop(1, '#1309199e');
-  ctx.fillStyle = lens;
+  const layers = finishLayers(ctx, art.grain);
+  ctx.fillStyle = layers.lens;
   ctx.fillRect(0, 0, width, height);
   ctx.globalAlpha = 0.31;
-  ctx.fillStyle = ctx.createPattern(art.grain, 'repeat')!;
+  ctx.fillStyle = layers.grain;
   ctx.fillRect(0, 0, width, height);
   ctx.globalAlpha = 1;
 }

@@ -24,3 +24,19 @@ I would lead with Flash Mob. A photograph taken today can become the first thing
 The largest remaining gap for both games is a playable Reddit example post. The organizers request an app listing, test subreddit and post running each game. They recommend uploading and playtesting while the app remains private. The submission deadline is **December 9, 2026 at 7:30 a.m. IST**. [Submission requirements](https://redditgameofday2026.devpost.com/) · [Official schedule](https://redditgameofday2026.devpost.com/details/dates)
 
 In a hosted playtest, give five first-time players only the post link. For Flash Mob, record how many catch a first scoop, understand the timing comparison, and can explain how a photograph makes the next front page. For Cart, record how many bank successfully, improve after a wipeout, and race or reply to another player. Check both Reddit mobile clients and follow one genuine UTC rollover. These are proposed playtest measures. The four criteria above are the official scoring rubric.
+
+## Competition build reassessment
+
+These provisional scores use the official five-point scale and the local evidence below. The previous review was 17/20 and 16/20.
+
+| Criterion | Flash Mob | Shopping Cart Stunt Club |
+|---|---|---|
+| Delightful UX | **5/5.** The browser missed a practice shot, followed its correction, caught the clue and started the ranked roll with no shots used. A first-time human playtest still needs to confirm the result. | **5/5.** The feed previews the bank and cargo bonus. The receipt gives the first failed star, a correction and a retry. The browser completed a bank, saw a wipeout correction and entered a rematch. Human playtesting still needs to confirm which cues players use. |
+| Polish | **4/5.** The optimized replay reproduced all 45 comparison photos pixel for pixel. Native Reddit layout and posting still need verification. | **4/5.** The new build uses smaller sprites, defers demo ghost work and counts score boundaries on Redis. Native Reddit posting and reopening still need verification. |
+| Reddit-y | **4/5.** The winning photo, headline and byline appear together in the feed. The two-player local flow carried the result across UTC rollover and reselected it after moderation. A real edition with player submissions remains pending. | **4/5.** Another player raced the author’s verified run, posted the result in the original thread and reopened a custom post without a ghost. A real exchange on Reddit remains pending. |
+| Daily Content | **5/5.** The tested rollover links yesterday’s winning photo to a new set of assignments. | **4/5.** Yesterday’s leading run has a direct rematch and today’s cargo and bank direction appear before launch. The daily sweep checked 366 editions and all 125 creator combinations. Distinct days still need to be compared by real players. |
+| **Total** | **18/20** | **17/20** |
+
+[Practice viewfinder](flash-mob/evidence/m3/flash-practice.png) · [Cart rematch receipt](shopping-cart-stunt-club/evidence/cart-rival-result.png) · [Performance measurements](PERFORMANCE.md)
+
+Hosted verification needs a signed-in Devvit session and an authorized test subreddit. Test both Reddit mobile clients, observe a live UTC rollover and review how five first-time players per game complete the core action from the post link.

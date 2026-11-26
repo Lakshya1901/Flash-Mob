@@ -99,7 +99,7 @@ export function moment(shot: Assignment, tick: number) {
   return { act, progress, target, blocked };
 }
 
-export function replay(shot: Assignment, exposure: Exposure): Camera {
+export function createCamera(shot: Assignment) {
   let aim = 0;
   let pan = 0;
   let flash = false;
@@ -110,23 +110,31 @@ export function replay(shot: Assignment, exposure: Exposure): Camera {
   let frame = moment(shot, 0);
   let duckUntil = -1;
   const preflash = shot.twist === 'shy' ? new Map(shot.windows.map(([lo, hi]) => [lo - 18, hi])) : undefined;
-  for (let tick = 0; tick <= exposure.tick; tick++) {
-    for (; next < exposure.commands.length && exposure.commands[next][0] === tick; next++) {
-      const [, kind, value] = exposure.commands[next];
-      if (kind === 'pan') aim = value;
-      if (kind === 'flash') flash = value === 1;
-      if (kind === 'flip') reverse = value === 1;
+  let tick = -1;
+  return (through: number, commands: readonly Command[]): Camera => {
+    while (tick < through) {
+      tick++;
+      for (; next < commands.length && commands[next][0] === tick; next++) {
+        const [, kind, value] = commands[next];
+        if (kind === 'pan') aim = value;
+        if (kind === 'flash') flash = value === 1;
+        if (kind === 'flip') reverse = value === 1;
+      }
+      pan += clamp(aim - pan, -18, 18);
+      frame = moment(shot, tick);
+      if (flash && preflash?.has(tick)) duckUntil = preflash.get(tick)!;
+      const distance = Math.abs(frame.target - pan);
+      const visible = (shot.twist !== 'dim' || flash) && (shot.twist !== 'shy' || (!flash && tick >= duckUntil));
+      const inFocus = visible && frame.act && reverse === shot.reverse && distance <= (lock ? 132 : 86) && !frame.blocked;
+      focused = inFocus ? focused + 1 : 0;
+      lock = focused >= 6;
     }
-    pan += clamp(aim - pan, -18, 18);
-    frame = moment(shot, tick);
-    if (flash && preflash?.has(tick)) duckUntil = preflash.get(tick)!;
-    const distance = Math.abs(frame.target - pan);
-    const visible = (shot.twist !== 'dim' || flash) && (shot.twist !== 'shy' || (!flash && tick >= duckUntil));
-    const inFocus = visible && frame.act && reverse === shot.reverse && distance <= (lock ? 132 : 86) && !frame.blocked;
-    focused = inFocus ? focused + 1 : 0;
-    lock = focused >= 6;
-  }
-  return { ...frame, tick: exposure.tick, pan, flash, reverse, lock, duck: shot.twist === 'shy' && (flash || exposure.tick < duckUntil), close: Math.abs(frame.target - pan) <= 132 };
+    return { ...frame, tick: tick, pan, flash, reverse, lock, duck: shot.twist === 'shy' && (flash || tick < duckUntil), close: Math.abs(frame.target - pan) <= 132 };
+  };
+}
+
+export function replay(shot: Assignment, exposure: Exposure): Camera {
+  return createCamera(shot)(exposure.tick, exposure.commands);
 }
 
 export type ShotResult = ReturnType<typeof evaluate>;

@@ -7,6 +7,7 @@ export interface Store {
   get<T>(key: string): Promise<T | undefined>;
   range(key: string, start: number, end: number, options?: { reverse?: boolean; byScore?: boolean }): Promise<Member[]>;
   size(key: string): Promise<number>;
+  scoreCounts(key: string, score: number): Promise<{ count: number; below: number; above: number }>;
   change<T>(keys: string[], fn: (values: (string | undefined)[]) => Change<T>): Promise<T>;
 }
 
@@ -33,6 +34,17 @@ export class MemoryStore implements Store {
 
   async size(key: string) {
     return this.lists.get(key)?.size ?? 0;
+  }
+
+  async scoreCounts(key: string, score: number) {
+    const scores = this.lists.get(key);
+    let below = 0;
+    let above = 0;
+    for (const value of scores?.values() ?? []) {
+      if (value < score) below++;
+      if (value > score) above++;
+    }
+    return { count: scores?.size ?? 0, below, above };
   }
 
   async change<T>(keys: string[], fn: (values: (string | undefined)[]) => Change<T>) {

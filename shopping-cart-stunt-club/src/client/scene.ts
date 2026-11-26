@@ -1,8 +1,8 @@
-import { cargoInfo, cargos, cherryPosition, clamp, geometry, lip, rampHeight, type Course, type Pose, type Stunt } from '../shared/physics.ts';
+import { cargos, cherryPosition, clamp, geometry, lip, rampHeight, type Course, type Pose, type Stunt } from '../shared/physics.ts';
 import type { Ghost, Heat } from '../shared/contracts.ts';
 
-export const width = 760;
-export const height = 690;
+const width = 760;
+const height = 690;
 const ground = 540;
 type Context = CanvasRenderingContext2D;
 type Piece = typeof cargos[number] | 'cart' | 'wheel' | 'parking-lot';
@@ -226,9 +226,8 @@ function effects(ctx: Context, s: Stunt, course: Course, x: (n: number) => numbe
   }
 }
 
-export function paint(canvas: HTMLCanvasElement, art: Art, course: Course, s: Stunt, ghosts: Ghost[], heat: Heat[], reduced: boolean) {
+export function paint(canvas: HTMLCanvasElement, art: Art, course: Course, s: Stunt, g: ReturnType<typeof geometry>, ghosts: Ghost[], heat: Heat[], reduced: boolean) {
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const g = geometry(course);
   const air = clamp((s.y - 64) / 203, 0, 1);
   const scale = reduced ? .84 : .95 - .22 * air;
   const screenX = s.tick ? 300 + air * 76 : 230;

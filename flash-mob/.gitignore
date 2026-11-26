@@ -4,3 +4,4 @@ dist/
 evidence/m3/*
 !evidence/m3/flash-lock.png
 !evidence/m3/flash-headline.png
+!evidence/m3/flash-practice.png

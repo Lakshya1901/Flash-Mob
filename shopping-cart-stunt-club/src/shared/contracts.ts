@@ -15,5 +15,5 @@ export type Finish = { roll: Roll; standing: Standing; remaining: number; streak
 export type Bootstrap = {
   edition: Edition; archive: Edition[]; custom?: Course; author?: string; challenge?: Challenge; driver: string; identity: string; subreddit: string;
   signedIn: boolean; best: number; streak: number; remaining: number; unlocked: boolean; active?: Roll;
-  ghosts: Ghost[]; heat: Heat[]; latest?: Roll; yesterday?: Challenge;
+  ghosts: Ghost[]; heat: Heat[]; yesterday?: Challenge;
 };

@@ -1,6 +1,6 @@
 import { navigateTo, showForm } from '@devvit/web/client';
-import { caption, clamp, dayAt, edition, evaluate, fps, gags, grade, reference, replay, scoopHeadlines, venues,
-  type Camera, type Command, type Edition, type Exposure, type InputKind } from '../shared/roll.ts';
+import { caption, clamp, createCamera, dayAt, edition, evaluate, fps, gags, grade, reference, scoopHeadlines, venues,
+  type Assignment, type Camera, type Command, type Edition, type Exposure, type InputKind } from '../shared/roll.ts';
 import type { BoardRow, Bootstrap, Mode, Published, Run, Score } from '../shared/contracts.ts';
 import { clearLocal, el, errorMessage, isLocal, loadDesk, readLocal, request, RequestError, writeLocal } from './api.ts';
 import { loadArt, paint, reprint, targetX, width, type Art } from './scene.ts';
@@ -28,6 +28,10 @@ let shots: Exposure[] = [];
 let prints: HTMLCanvasElement[] = [];
 let commands: Command[] = [];
 let lastFrame: Camera;
+let assignment: Assignment;
+let advanceCamera: ReturnType<typeof createCamera>;
+let animation: number | undefined;
+let lesson = false;
 let tick = 0;
 let aim = 0;
 let flash = false;
@@ -44,7 +48,10 @@ let saveMessage = '';
 let joined = false;
 let firstUse = !readLocal<boolean>('camera-hint');
 
-const set = (id: string, text: string) => { el(id).textContent = text; };
+const set = (id: string, text: string) => {
+  const node = el(id);
+  if (node.textContent !== text) node.textContent = text;
+};
 const hidden = (id: string, yes: boolean) => { el(id).hidden = yes; };
 const dayKey = (day: string) => 'outbox:' + desk.identity + ':' + day;
 const deskKey = 'desk';
@@ -71,6 +78,7 @@ function meaningful() {
 
 function mark(stageName: Stage) {
   stage = stageName;
+  syncAnimation();
   camera.dataset.stage = stage;
   hidden('play', stage === 'result');
   hidden('contact', stage !== 'result');
@@ -83,7 +91,9 @@ function mark(stageName: Stage) {
     hidden('cue', true);
   }
   button('start').disabled = stage === 'loading';
+  button('archive-top').disabled = stage === 'loading';
   for (const id of ['flash', 'flip', 'pause', 'shutter']) button(id).disabled = stage !== 'active';
+  if (lesson) button('flash').disabled = button('flip').disabled = true;
   button('film').disabled = !prints.length;
 }
 
@@ -92,7 +102,7 @@ function openDialog(title: string) {
   dialogBody.replaceChildren();
   if (stage === 'active') releasePan();
   if (!modal.open) modal.showModal();
-  previousTime = 0;
+  syncAnimation();
   return dialogBody;
 }
 
@@ -155,28 +165,28 @@ function resetControls() {
 }
 
 function render() {
-  const assignment = deck.shots[shots.length];
-  const frame = replay(assignment, { tick, commands });
+  const frame = advanceCamera(tick, commands);
   const wasLocked = lastFrame?.lock ?? false;
-  paint(world, art, deck, assignment, frame);
+  paint(world, art, deck, assignment, frame, true);
   lastFrame = frame;
   camera.dataset.tick = String(frame.tick);
   camera.dataset.pan = String(frame.pan);
   camera.dataset.reverse = String(frame.reverse);
   camera.dataset.locked = String(frame.lock);
   const remainder = Math.max(0, (assignment.duration - frame.tick) / fps);
-  set('timer', '0:' + remainder.toFixed(1).padStart(4, '0'));
+  set('timer', lesson ? 'Untimed' : '0:' + remainder.toFixed(1).padStart(4, '0'));
   el('timer').classList.toggle('urgent', remainder <= 3);
 
   const focus = targetX(frame);
   const box = el('focus');
   box.style.left = clamp(50 + (focus - width / 2) / width * 100 * (frame.close ? 0.86 : 0.55), 12, 88) + '%';
   hidden('lock-label', stage !== 'active' || !frame.lock);
+  hidden('timing-track', lesson);
   if (stage === 'active' && frame.lock) {
     const window = assignment.windows.find(([lo, hi]) => frame.tick >= lo && frame.tick < hi)!;
     const phase = (frame.tick - window[0]) / (window[1] - window[0]);
     el('timing-needle').style.left = (phase * 100) + '%';
-    set('lock-text', Math.abs(phase - .5) <= .09 ? 'Peak moment' : 'Focus locked');
+    set('lock-text', lesson ? 'Shoot now' : Math.abs(phase - .5) <= .09 ? 'Peak moment' : 'Focus locked');
   }
   if (stage === 'active' && frame.lock && !wasLocked) {
     sound.play('lock');
@@ -193,10 +203,15 @@ function render() {
 }
 
 function ready() {
+  lesson = false;
+  button('advance').onclick = nextAssignment;
   resetControls();
   filmStrip();
   const index = shots.length;
-  const assignment = deck.shots[index];
+  assignment = deck.shots[index];
+  advanceCamera = createCamera(assignment);
+  hidden('lesson', index !== 0 || !firstUse || !!run);
+  hidden('finish-lesson', true);
   set('shot-number', 'Assignment 0' + (index + 1) + ' / 03');
   set('assignment', gags[assignment.gag].target);
   set('venue', venues[deck.venue]);
@@ -210,13 +225,29 @@ function ready() {
   button('start').focus({ preventScroll: true });
 }
 
+function startLesson() {
+  lesson = true;
+  resetControls();
+  // Keep the first scene's framing mechanic in focus for as long as the learner needs.
+  assignment = { ...deck.shots[0], twist: 'clear', reverse: false, duration: Infinity, windows: [[0, Infinity], [Infinity, Infinity]] };
+  advanceCamera = createCamera(assignment);
+  set('shot-number', 'Practice exposure');
+  set('assignment', 'Center the clue and take a photo');
+  sound.unlock();
+  mark('active');
+  render();
+  button('shutter').focus({ preventScroll: true });
+}
+
 async function prepare(day: string, newMode: Mode, previous?: Run) {
   mark('loading');
   blocked = true;
   set('start', 'Loading viewfinder…');
+  hidden('lesson', true);
   try {
     const next = edition(day);
-    const loaded = await loadArt(next);
+    const count = Math.min(next.shots.length, (previous?.shots.length ?? 0) + 1);
+    const loaded = await loadArt(next, Array.from({ length: count }, (_, index) => index));
     mode = newMode;
     deck = next;
     art = loaded;
@@ -264,10 +295,10 @@ async function begin() {
 
 function control(kind: InputKind, value: number) {
   if (stage !== 'active') return;
-  const at = Math.min(deck.shots[shots.length].duration, tick + 1);
+  const at = Math.min(assignment.duration, tick + 1);
   const last = commands.findLastIndex(([t, k]) => t === at && k === kind);
   if (last >= 0) commands[last][2] = value;
-  else if (commands.length < 288) commands.push([at, kind, value]);
+  else if (lesson || commands.length < 288) commands.push([at, kind, value]);
 }
 
 function panTo(value: number) {
@@ -281,7 +312,7 @@ function releasePan() {
 }
 
 function toggleFlash() {
-  if (stage !== 'active' || modal.open) return;
+  if (stage !== 'active' || modal.open || lesson) return;
   meaningful();
   flash = !flash;
   control('flash', Number(flash));
@@ -289,7 +320,7 @@ function toggleFlash() {
 }
 
 function toggleLens() {
-  if (stage !== 'active' || modal.open) return;
+  if (stage !== 'active' || modal.open || lesson) return;
   meaningful();
   reverse = !reverse;
   control('flip', Number(reverse));
@@ -299,12 +330,14 @@ function toggleLens() {
 
 function take(timeout = false) {
   if (stage !== 'active' || modal.open || document.hidden) return;
-  const assignment = deck.shots[shots.length];
   const exposure: Exposure = { tick: lastFrame.tick, commands: commands.filter(([t]) => t <= lastFrame.tick), ...(timeout && { timeout: true }) };
+  // Render the same moment at print quality before copying the viewfinder.
+  paint(world, art, deck, assignment, lastFrame);
   const paper = copyPhoto(world);
-  const result = evaluate(assignment, exposure);
-  shots.push(exposure);
-  prints.push(paper);
+  if (!lesson) {
+    shots.push(exposure);
+    prints.push(paper);
+  }
   mark('print');
   const bloom = camera.querySelector('.shutter-bloom')!;
   bloom.classList.remove('fired');
@@ -312,7 +345,20 @@ function take(timeout = false) {
   if (!timeout) bloom.classList.add('fired');
   sound.play(timeout ? 'print' : 'shutter');
   el('developing').replaceChildren(copyPhoto(paper));
-  set('print-caption', caption(assignment, result));
+  if (lesson) {
+    const delta = lastFrame.target - lastFrame.pan;
+    const caught = lastFrame.lock;
+    set('print-caption', caught ? 'You caught it. On the daily roll, shoot when the timing needle crosses the middle.' :
+      Math.abs(delta) > 86 ? 'The clue is ' + (delta < 0 ? 'left' : 'right') + ' of center. Pan toward it and wait for “Shoot now.”' :
+        'The clue is centered. Give the camera a moment to lock before shooting.');
+    set('advance', caught ? 'Back to today’s roll' : 'Try the practice shot again');
+    hidden('finish-lesson', caught);
+    button('advance').onclick = caught ? ready : startLesson;
+    button('advance').focus({ preventScroll: true });
+    return;
+  }
+  set('print-caption', caption(assignment, evaluate(assignment, exposure)));
+  if (shots.length < 3) void loadArt(deck, shots.length).catch(() => undefined);
   set('advance', shots.length === 3 ? 'See contact sheet →' : 'Next assignment →');
   filmStrip();
   button('advance').focus({ preventScroll: true });
@@ -586,12 +632,32 @@ async function joinConfirmed() {
   } catch (error) { saveMessage = errorMessage(error); resultStatus(); }
 }
 
-button('start').addEventListener('click', () => void begin());
-button('advance').onclick = () => {
+async function nextAssignment() {
   sound.unlock();
-  if (shots.length === 3) showResult();
-  else { ready(); void begin(); }
-};
+  if (shots.length === 3) {
+    showResult();
+    return;
+  }
+  const next = button('advance');
+  if (next.disabled) return;
+  next.disabled = true;
+  const previousDeck = deck;
+  const index = shots.length;
+  try {
+    const loaded = await loadArt(previousDeck, index);
+    if (stage !== 'print' || deck !== previousDeck || shots.length !== index) return;
+    for (const [id, person] of loaded.people) art.people.set(id, person);
+    ready();
+    void begin();
+  } catch (error) {
+    set('print-caption', errorMessage(error));
+  } finally { next.disabled = false; }
+}
+
+button('start').addEventListener('click', () => void begin());
+button('lesson').onclick = startLesson;
+button('finish-lesson').onclick = ready;
+button('advance').onclick = nextAssignment;
 button('shutter').onclick = () => { meaningful(); take(); };
 button('flash').onclick = toggleFlash;
 button('flip').onclick = toggleLens;
@@ -605,7 +671,7 @@ button('board').onclick = () => void leaderboard();
 button('publish').onclick = () => void publish();
 button('join').onclick = () => void join();
 button('close-dialog').onclick = () => { sound.unlock(); modal.close(); };
-modal.addEventListener('close', () => { previousTime = 0; });
+modal.addEventListener('close', syncAnimation);
 
 aperture.addEventListener('pointerdown', (e) => {
   if (stage !== 'active' || (e.target as HTMLElement).closest('button') || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -647,26 +713,37 @@ document.addEventListener('visibilitychange', () => {
     sound.suspend();
     if (stage === 'active' && !modal.open) pause();
   }
+  syncAnimation();
 });
 window.addEventListener('blur', releasePan);
 window.addEventListener('online', () => { if (desk?.identity) void save(); });
 
+function syncAnimation() {
+  if (stage === 'active' && !modal.open && !document.hidden) {
+    animation ??= requestAnimationFrame(frame);
+  } else {
+    if (animation !== undefined) cancelAnimationFrame(animation);
+    animation = undefined;
+    previousTime = 0;
+  }
+}
+
 function frame(now: number) {
+  animation = undefined;
   if (stage === 'active' && !modal.open && !document.hidden) {
     if (previousTime) carry += Math.min(100, now - previousTime);
     const steps = Math.floor(carry * fps / 1000);
     previousTime = now;
     if (steps) {
       carry -= steps * 1000 / fps;
-      const finish = deck.shots[shots.length].duration;
+      const finish = assignment.duration;
       tick = Math.min(finish, tick + steps);
       render();
       if (tick >= finish) take(true);
     }
-  } else previousTime = 0;
-  requestAnimationFrame(frame);
+  }
+  syncAnimation();
 }
-requestAnimationFrame(frame);
 
 async function init() {
   try {

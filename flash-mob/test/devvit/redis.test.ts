@@ -1,3 +1,4 @@
+import { redis } from '@devvit/web/server';
 import { createDevvitTest } from '@devvit/test/server/vitest';
 import { expect } from 'vitest';
 import { Daily } from '../../src/server/daily.ts';
@@ -21,4 +22,22 @@ test('the SDK Redis adapter commits a roll, player data and a sorted-set score t
   expect(state.streak).toBe(1);
   expect(state.board).toEqual([{ rank: 1, name: username, score: 300 }]);
   expect((await desk.checkpoint(viewer, { ...roll, shots })).id).toBe(roll.id);
+});
+
+test('the SDK counts score boundaries without downloading the tied leaderboard', async () => {
+  const store = new RedisStore();
+  const key = 'boundary-test';
+  expect(await store.scoreCounts(key, 5)).toEqual({ count: 0, below: 0, above: 0 });
+  await redis.zAdd(key, { member: 'single', score: 5 });
+  expect(await store.scoreCounts(key, 5)).toEqual({ count: 1, below: 0, above: 0 });
+  for (let batch = 0; batch < 10; batch++) {
+    const entries = Array.from({ length: 1000 }, (_, i) => ({
+      member: 'player-' + (batch * 1000 + i),
+      score: batch,
+    }));
+    await redis.zAdd(key, ...entries);
+  }
+  expect(await store.scoreCounts(key, 5)).toEqual({ count: 10001, below: 5000, above: 4000 });
+  expect(await store.scoreCounts(key, 0)).toEqual({ count: 10001, below: 0, above: 9001 });
+  expect(await store.scoreCounts(key, 9)).toEqual({ count: 10001, below: 9001, above: 0 });
 });

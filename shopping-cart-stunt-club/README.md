@@ -18,7 +18,7 @@ Open http://127.0.0.1:3001/preview.html and choose **Launch cart**. The local pl
 - Starting with the November 26 UTC edition, the third star also needs an airborne bank. Hold the indicated side until the cue changes, release to level the cart, then protect the cargo on touchdown. Preview this edition locally with `npm run preview -- 3001 2026-11-26`.
 - There are three ranked attempts per UTC edition. Practice and the five archived courses are unranked.
 - Finish a ranked run to unlock **Build a stunt**. Choose a cargo, ramp and wind, then test drive it to set a target. A playable post can carry your verified ghost. Other drivers can race it, compare the margin and choose to reply to your post with a verified score. Courses posted without a test drive still work.
-- If someone ranked yesterday, the archive lets you challenge the highest-scoring driver’s recorded run.
+- If someone ranked yesterday, select **Race yesterday’s leader** in the archive to challenge the highest-scoring driver’s recorded run. The receipt explains the first star you missed and gives a correction for your next attempt.
 
 ## Verify and package
 

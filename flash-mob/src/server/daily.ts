@@ -85,11 +85,8 @@ export class Daily {
   }
 
   async standing(day: string, score: number): Promise<Score> {
-    const key = boardKey(day);
-    const [players, below, above] = await Promise.all([this.store.size(key),
-      this.store.range(key, 0, score - 1, { byScore: true }),
-      this.store.range(key, score + 1, 300, { byScore: true })]);
-    return { players, rank: above.length + 1, percentile: players < 2 ? 0 : Math.round(100 * below.length / (players - 1)) };
+    const { count: players, below, above } = await this.store.scoreCounts(boardKey(day), score);
+    return { players, rank: above + 1, percentile: players < 2 ? 0 : Math.round(100 * below / (players - 1)) };
   }
 
   async board(day: string) {

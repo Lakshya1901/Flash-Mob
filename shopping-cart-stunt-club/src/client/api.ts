@@ -42,10 +42,6 @@ export function writeLocal(key: string, value: unknown) {
   try { localStorage.setItem('cart:1:' + key, JSON.stringify(value)); } catch { /* storage may be disabled */ }
 }
 
-export function clearLocal(key: string) {
-  try { localStorage.removeItem('cart:1:' + key); } catch { /* storage may be disabled */ }
-}
-
 export function el<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
 }

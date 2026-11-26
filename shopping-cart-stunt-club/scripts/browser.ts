@@ -142,6 +142,7 @@ try {
   assert.equal(await page.locator('#result-title').textContent(), 'Wipeout receipt');
   assert.ok(await control(page, 'Try again').isEnabled());
   await page.getByText(/Saved offline/).waitFor();
+  await page.getByText(/Landing star missed.*level the wheels/).waitFor();
   await take(page, 'cart-wipeout');
   const peer = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   watch(peer);
@@ -216,7 +217,7 @@ try {
   assert.equal(geometry(reopened.custom!).center, geometry(expectedCourse).center);
   await control(peer, 'Lean left').tap();
   await result(peer);
-  await peer.locator('#verdict').filter({ hasText: 'u/LocalPilot' }).waitFor();
+  await peer.locator('#rival-verdict').filter({ hasText: 'u/LocalPilot' }).waitFor();
   await take(peer, 'cart-rival-result');
   await control(peer, 'Reply to creator').tap();
   await control(peer, 'Close dialog').tap();
@@ -231,6 +232,18 @@ try {
   assert.equal(comments.length, 2);
   assert.equal(comments[1].parent, state.posts[0].id);
   assert.equal(comments[1].username, 'SecondDriver');
+  assert.equal((await call(peer, '/api/bootstrap?as=SecondDriver') as Bootstrap).remaining, 3);
+
+  const legacy = await call(page, '/api/custom?as=LocalPilot', custom('eggs', 1, 0));
+  await peer.goto(url + legacy.url + '&as=SecondDriver');
+  await control(peer, 'Launch cart').tap();
+  await ready(peer);
+  const legacyDesk = await call(peer, '/api/bootstrap?as=SecondDriver&post=' + legacy.id) as Bootstrap;
+  assert.deepEqual(legacyDesk.custom, custom('eggs', 1, 0));
+  assert.equal(legacyDesk.challenge, undefined);
+  await control(peer, 'Lean left').tap();
+  await result(peer);
+  assert.ok(await peer.locator('#rival-verdict').isHidden());
   assert.equal((await call(peer, '/api/bootstrap?as=SecondDriver') as Bootstrap).remaining, 3);
 
   await page.bringToFront();
@@ -288,12 +301,12 @@ try {
   await take(desktop, 'cart-bank');
   await result(desktop);
   await control(desktop, 'Archive').click();
-  await desktop.getByText(/Beat u\/LocalPilot/).waitFor();
-  await control(desktop, 'Play 11-25').click();
+  await desktop.getByText(/Yesterday’s leader · u\/LocalPilot/).waitFor();
+  await control(desktop, 'Race yesterday’s leader').click();
   await desktop.getByText(/Race u\/LocalPilot/).waitFor();
   await control(desktop, 'Lean left').click();
   await result(desktop);
-  await desktop.locator('#verdict').filter({ hasText: 'u/LocalPilot' }).waitFor();
+  await desktop.locator('#rival-verdict').filter({ hasText: 'u/LocalPilot' }).waitFor();
   assert.equal((await call(desktop, '/api/bootstrap?as=DesktopDriver') as Bootstrap).remaining, 2);
   assert.deepEqual(errors, []);
 

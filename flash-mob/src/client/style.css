@@ -1083,3 +1083,17 @@ dialog::backdrop {
   background: var(--ivory);
   color: var(--ink);
 }
+
+.lesson-link {
+  color: #ffe3a7;
+  margin-inline: 4px;
+}
+.winning-scoop { transform: none; }
+.teaser figcaption strong {
+  display: block;
+  font: 700 clamp(.72rem, 3.3vw, 1.1rem)/1.12 Georgia, serif;
+  letter-spacing: normal;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+.teaser figcaption span { font-size: .59rem; }

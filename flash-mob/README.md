@@ -12,6 +12,8 @@ npm run build
 npm run preview
 ```
 
+On your first visit, you can take an untimed practice shot before starting the daily roll.
+
 Open http://127.0.0.1:3000/preview.html and choose **Open viewfinder**. The local demo defaults to November 25, 2026 UTC and supplies a mock subreddit, player and voting data. It resets when you stop the process. Open `/preview.html?as=SecondReporter` in a separate browser profile to simulate another player. Choose a port and edition date with `npm run preview -- 4173 2026-11-25`.
 
 - Drag the scene or hold an arrow key to pan. Press Space or the shutter button to take the photo.
