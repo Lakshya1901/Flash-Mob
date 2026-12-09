@@ -224,22 +224,51 @@ function glove(ctx: Ctx, x: number, y: number, progress: number) {
   ctx.restore();
 }
 
-function scenery(ctx: Ctx, art: Art, venue: number, frame: Camera) {
-  const { pan, reverse, tick } = frame;
+function drawTellCue(ctx: Ctx, x: number, y: number, tick: number, active: boolean, shy: boolean) {
   ctx.save();
-  if (reverse) { ctx.translate(width, 0); ctx.scale(-1, 1); }
-  cover(ctx, art.room, width + 240, height + 115, -114 - pan * 0.10, -63);
+  ctx.translate(x, y);
+  const bounce = Math.sin(tick * 0.32) * 4;
+  ctx.translate(0, bounce);
+  ctx.fillStyle = active ? '#ff694f' : '#ffd86b';
+  ctx.strokeStyle = '#29151d';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(-14, -18, 28, 26, 7);
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = '900 18px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#26121a';
+  ctx.fillText(active ? '!!' : '!', 0, -5);
+  if (shy) {
+    ctx.fillStyle = '#372430';
+    ctx.strokeStyle = '#ffde98';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(17, -18, 40, 26, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffedc8';
+    ctx.font = '700 15px "DM Sans", sans-serif';
+    ctx.fillText('SHY', 37, -5);
+  }
   ctx.restore();
+}
+
+function scenery(ctx: Ctx, art: Art, venue: number, frame: Camera) {
+  const { pan, panY, tick } = frame;
+  cover(ctx, art.room, width + 300, height + 180, -150 - pan * 0.14, -90 - panY * 0.14);
   if (venue === 0 || venue === 3) {
     for (let i = 0; i < 5; i++) {
       const x = ((i * 194 - pan * 0.11 + (venue === 3 ? tick * 3.8 : 0)) % 850 + 850) % 850;
       const intensity = 0.11 + 0.065 * Math.sin(tick * 0.08 + i * 1.7);
-      bloom(ctx, x, 57 + (i % 3) * 38, 78, 'rgba(251,194,111,' + intensity + ')');
+      bloom(ctx, x, 57 + (i % 3) * 38 - panY * 0.08, 78, 'rgba(251,194,111,' + intensity + ')');
     }
   } else {
     for (let i = 0; i < 8; i++) {
       const x = (i * 117 + tick * (venue === 2 ? 0.7 : 0.3) - pan * 0.14) % 790;
-      ellipse(ctx, x, 73 + (i * 71) % 295 + Math.sin(tick / 32 + i) * 10, 1.3, 1.8, '#e2ba77aa');
+      ellipse(ctx, x, 73 + (i * 71) % 295 + Math.sin(tick / 32 + i) * 10 - panY * 0.08, 1.3, 1.8, '#e2ba77aa');
     }
   }
   ctx.fillStyle = finishLayers(ctx, art.grain).glaze;
@@ -247,53 +276,104 @@ function scenery(ctx: Ctx, art: Art, venue: number, frame: Camera) {
 }
 
 export function targetX(frame: Camera) {
-  return width / 2 + (frame.target - frame.pan) * (frame.reverse ? -0.57 : 0.57);
+  const scale = frame.zoom ? 1.52 : 1;
+  return width / 2 + (frame.target - frame.pan) * 0.57 * scale;
+}
+
+export function targetY(frame: Camera) {
+  const scale = frame.zoom ? 1.52 : 1;
+  return focusY + (frame.targetY - frame.panY) * 0.57 * scale;
 }
 
 export function paint(canvas: HTMLCanvasElement, art: Art, deck: Edition, shot: Assignment, frame: Camera, live = false) {
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const { tick, reverse, pan, flash, blocked, duck, progress } = frame;
-  scenery(ctx, art, deck.venue, frame);
-  const x = targetX(frame);
-  const hand = reverse ? -1 : 1;
-  const swing = Math.sin(tick / 24);
-  const leadX = x - 119 * hand + progress * 18 * hand;
-  const leadY = 123 + swing * 4 + (duck ? 121 : 0);
-  const foilX = x + 141 * hand - swing * 5;
-  for (let i = 1; i <= 2; i++) {
-    const farther = art.people.get(shot.company[i])!;
-    const outer = (i === 1 ? -270 : 294) * hand;
-    guest(ctx, farther, width / 2 + outer + (shot.center - pan) * 0.4 * hand + Math.sin(tick / 48 + i) * 12,
-      199 + i * 13, 347, Math.sin(tick / 35 + i) * 0.03, (i === 1) !== reverse, live ? undefined : 7);
+  const { tick, pan, panY, flash, zoom, blockerX, duck, progress, tell, act } = frame;
+  const scale = zoom ? 1.52 : 1;
+
+  ctx.save();
+  if (zoom) {
+    ctx.translate(width / 2, focusY);
+    ctx.scale(scale, scale);
+    ctx.translate(-width / 2, -focusY);
   }
+
+  scenery(ctx, art, deck.venue, frame);
+
+  const worldX = (wx: number) => width / 2 + (wx - pan) * 0.57;
+  const worldY = (wy: number) => focusY + (wy - panY) * 0.57;
+  const x = worldX(frame.target);
+  const yCenter = worldY(frame.targetY);
+  const swing = Math.sin(tick / 24);
+
+  // Farther background partygoers milling across the venue
+  for (let i = 1; i <= 3; i++) {
+    const id = shot.company[i] ?? shot.company[1];
+    const sprite = art.people.get(id)!;
+    const baseSpot = (i === 1 ? -340 : i === 2 ? 330 : 20);
+    const gx = worldX(baseSpot + Math.sin(tick / 55 + i * 1.9) * 85);
+    const gy = worldY(-30) - 96 + i * 8;
+    guest(ctx, sprite, gx, gy, 332, Math.sin(tick / 35 + i) * 0.035, i === 1, live ? undefined : 7);
+  }
+
+  // Foil / victim near the target action
+  const foilX = x + 136 - swing * 6;
+  const foilY = worldY(frame.targetY * 0.5) - 185 + Math.sin(tick / 29) * 4;
+  guest(ctx, art.people.get(shot.company[0])!, foilX, foilY, 465, act ? -0.04 : -swing * 0.025, false, live ? undefined : 11);
+
+  // Suspect moving through the scene!
   const lead = art.people.get(shot.actor)!;
-  guest(ctx, art.people.get(shot.company[0])!, foilX, 125 + Math.sin(tick / 29) * 4, 470, -swing * 0.021, reverse, live ? undefined : 11);
-  if (!flash && progress > 0 && progress < 0.85) {
+  const leadX = x - 115 + progress * 22;
+  const leadY = yCenter - 196 + swing * 4 + (duck ? 124 : 0) + (tell ? 8 : 0);
+  if (!flash && (tell || act)) {
     ctx.globalAlpha = 0.20;
-    guest(ctx, lead, leadX - 10 * hand, leadY, 500, 0.05 * hand, reverse, live ? undefined : 0);
+    guest(ctx, lead, leadX - 10, leadY, 495, 0.05, false, live ? undefined : 0);
     ctx.globalAlpha = 1;
   }
-  guest(ctx, lead, leadX, leadY, 500, (0.038 * swing + progress * 0.045) * hand, reverse, live ? undefined : 13);
-  if (reverse === shot.reverse && !duck) {
-    const move = progress * 24;
-    prop(ctx, gags[shot.gag].object, x + (16 - move) * hand, focusY - progress * 13, tick, progress);
-    if (progress > 0) {
+  guest(ctx, lead, leadX, leadY, 495, 0.036 * swing + progress * 0.055, false, live ? undefined : 13);
+
+  // Visual tell cues on the suspect!
+  if ((tell || act) && !duck && (shot.twist !== 'dim' || flash)) {
+    const cueY = leadY + 18;
+    const hudBottom = focusY + (84 - focusY) / scale;
+    const beside = live && cueY < hudBottom;
+    drawTellCue(ctx, leadX + (beside ? -58 : 4), beside ? hudBottom : cueY, tick, act, live && shot.twist === 'shy');
+  }
+
+  // The sneaky gag prop + reaching glove!
+  if (!duck) {
+    const move = progress * 26;
+    prop(ctx, gags[shot.gag].object, x + (16 - move), yCenter - progress * 12, tick, progress);
+    if (tell || act || progress > 0.05) {
       ctx.save();
-      ctx.translate(x + (progress * 24 - 58) * hand, focusY + 12);
-      ctx.scale(hand, 1);
+      ctx.translate(x + (progress * 26 - 58), yCenter + 12);
       glove(ctx, 0, 0, progress);
       ctx.restore();
     }
   }
-  if (blocked) {
-    const from = shot.windows.flatMap(([lo, hi]) => [lo - (shot.twist === 'waiter' ? 24 : 56), hi]).find((start) => tick >= start && tick - start <= 57) ?? tick;
-    guest(ctx, art.people.get(2)!, x + (tick - from - 12) * hand * 8, 99, 576, 0.05 * hand, reverse, live ? undefined : 12);
+
+  // Visible striding photobomber / waiter!
+  if (blockerX > -4000) {
+    const bx = worldX(blockerX);
+    const by = worldY(0) - 216 + Math.abs(Math.sin(tick * 0.25)) * 7;
+    guest(ctx, art.people.get(2)!, bx, by, 565, Math.sin(tick * 0.2) * 0.04, blockerX > frame.target, live ? undefined : 12);
+    if (shot.twist === 'waiter') {
+      // Silver service platter held high!
+      ellipse(ctx, bx + 42, by + 165, 34, 8, '#cfd6df');
+      ellipse(ctx, bx + 42, by + 161, 20, 12, '#eef3f9');
+    }
   }
+
+  ctx.restore();
+
+  // Dim blackout veil with subtle candlelight glint when Flash is off
   if (shot.twist === 'dim' && !flash) {
-    ctx.fillStyle = 'rgba(34,13,40,.57)';
+    ctx.fillStyle = 'rgba(20, 9, 28, 0.72)';
     ctx.fillRect(0, 0, width, height);
+    // Subtle glowing glint at suspect's position so attentive players can track them in the dark!
+    bloom(ctx, targetX(frame), targetY(frame), 58, 'rgba(255, 224, 145, 0.16)');
   }
-  if (flash) bloom(ctx, width / 2, 300, 385, 'rgba(255,231,172,.24)');
+  if (flash) bloom(ctx, width / 2, 300, 410, 'rgba(255,233,178,.28)');
+
   const layers = finishLayers(ctx, art.grain);
   ctx.fillStyle = layers.lens;
   ctx.fillRect(0, 0, width, height);
@@ -301,6 +381,44 @@ export function paint(canvas: HTMLCanvasElement, art: Art, deck: Edition, shot: 
   ctx.fillStyle = layers.grain;
   ctx.fillRect(0, 0, width, height);
   ctx.globalAlpha = 1;
+
+  if (live) {
+    const tx = targetX(frame);
+    const ty = targetY(frame);
+    const margin = 58;
+    const offLeft = tx < margin;
+    const offRight = tx > width - margin;
+    const offTop = ty < margin;
+    const offBottom = ty > height - margin;
+    if (offLeft || offRight || offTop || offBottom) {
+      const gx = offLeft ? 54 : offRight ? width - 54 : Math.max(76, Math.min(width - 76, tx));
+      const gy = offTop ? 76 : offBottom ? height - 62 : Math.max(92, Math.min(height - 76, ty));
+      const dir = offLeft ? '◀ Suspect' : offRight ? 'Suspect ▶' : offTop ? '▲ Suspect' : '▼ Suspect';
+      ctx.save();
+      ctx.fillStyle = 'rgba(43, 21, 31, 0.88)';
+      ctx.strokeStyle = '#ffd86b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(gx - 46, gy - 14, 92, 28, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffeac0';
+      ctx.font = '700 12px "DM Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(dir, gx, gy);
+      ctx.restore();
+    } else if (act && !frame.lock) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 216, 107, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(tx, ty, 32, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
 }
 
 export function reprint(deck: Edition, index: number, trace: Exposure, art: Art) {

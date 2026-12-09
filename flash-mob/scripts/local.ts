@@ -26,8 +26,16 @@ app.use('*', async (c, next) => {
   const query = c.req.query('as');
   const saved = c.req.header('cookie')?.match(/(?:^|;\s*)flash_player=(\w{1,30})(?:;|$)/)?.[1];
   const name = query && /^\w{1,30}$/.test(query) ? query : saved ?? 'LocalPilot';
+  const postId = c.req.query('post');
+  const postRecord = postId ? reddit.posts.get(postId) : undefined;
+  if (postId && !postRecord) return c.text('Custom scoop not found', 404);
   if (query === name) c.header('Set-Cookie', 'flash_player=' + name + '; Path=/; SameSite=Lax; HttpOnly');
-  return context.run({ id: name === 'Guest' ? '' : 't2_' + name.toLowerCase(), username: name, subreddit: 'FlashClub' }, next);
+  return context.run({
+    id: name === 'Guest' ? '' : 't2_' + name.toLowerCase(),
+    username: name,
+    subreddit: 'FlashClub',
+    ...(postRecord && { postId: postRecord.id, post: postRecord.spec, author: postRecord.author }),
+  }, next);
 });
 app.route('/', runtime);
 if (process.env.FLASH_TEST_CONTROLS === '1') {
@@ -48,6 +56,16 @@ if (process.env.FLASH_TEST_CONTROLS === '1') {
   });
   app.get('/__test/community', (c) => c.json({ comments: [...reddit.comments.values()], members: [...reddit.members], flair: [...reddit.awarded] }));
 }
+app.get('/local/comments/:id', (c) => {
+  const comment = reddit.comments.get(c.req.param('id'));
+  if (!comment || comment.excluded) return c.text('Comment not found', 404);
+  return c.html(`<!doctype html><html><body style="font-family:sans-serif;background:#f4ead2;padding:24px;max-width:640px;margin:auto"><h2>u/${comment.username} · ${comment.score} votes</h2><pre style="white-space:pre-wrap">${comment.body}</pre><p><a href="/local/thread">Browse all scoops</a></p></body></html>`);
+});
+app.get('/local/thread', (c) => {
+  const list = [...reddit.comments.values()].filter((x) => !x.excluded);
+  const items = list.map((x) => `<li style="margin:12px 0"><strong>u/${x.username}</strong> (${x.score} votes) · <a href="${x.url}">Read scoop</a><pre style="white-space:pre-wrap">${x.body}</pre></li>`).join('');
+  return c.html(`<!doctype html><html><body style="font-family:sans-serif;background:#f4ead2;padding:24px;max-width:680px;margin:auto"><h1>Today’s Filed Scoops (${list.length})</h1><ul>${items || '<li>No scoops filed yet.</li>'}</ul></body></html>`);
+});
 const fileTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.webp': 'image/webp', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',

@@ -20,7 +20,7 @@ export async function request<T>(path: string, value?: unknown): Promise<T> {
 }
 
 export function loadDesk() {
-  return request<Bootstrap>('bootstrap');
+  return request<Bootstrap>('bootstrap' + (isLocal() ? location.search : ''));
 }
 
 export function readLocal<T>(key: string): T | undefined {

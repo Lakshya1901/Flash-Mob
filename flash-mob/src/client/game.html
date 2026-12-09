@@ -13,26 +13,39 @@
       <div><span class="eyebrow">THE AFTER-DARK WIRE</span><h1>Flash Mob<span>.</span></h1></div>
       <div class="mast-right">
         <span id="issue" class="eyebrow">DAILY EDITION</span>
-        <button type="button" class="archive-tab" id="archive-top">Archive <span class="icon-arrow" aria-hidden="true"></span></button>
+        <div class="mast-links">
+          <button type="button" class="archive-tab" id="levels">Levels</button>
+          <button type="button" class="archive-tab" id="archive-top">Archive <span class="icon-arrow" aria-hidden="true"></span></button>
+        </div>
       </div>
     </header>
     <section id="play" aria-label="Viewfinder">
       <div class="camera" id="camera" data-stage="loading">
         <div class="assignment-bar">
           <div><span class="eyebrow" id="shot-number">Assignment 01 / 03</span><h2 id="assignment">Catch the bouquet thief</h2></div>
-          <time id="timer">0:12.0</time>
+          <time id="timer">0:13.0</time>
         </div>
         <div class="aperture" id="aperture" aria-label="Drag to pan the viewfinder">
           <canvas class="world" width="720" height="570" aria-label="Live photograph"></canvas>
+          <div class="shutter-bloom" aria-hidden="true"></div>
           <div class="framelines" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
           <div class="focus-target" id="focus" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
-          <div class="scene-label"><span class="record-dot"></span><span id="venue">THE BALLROOM</span><span id="lens-label">FWD</span></div>
+          <div class="scene-label">
+            <span class="record-dot"></span>
+            <span id="venue">THE BALLROOM</span>
+            <span class="burst-pill" id="burst-left">3 FRAMES</span>
+            <span id="lens-label">1× WIDE</span>
+          </div>
           <span class="cue" id="cue" hidden></span>
+          <div class="burst-feedback">
+            <span class="burst-toast" id="burst-toast" role="status" hidden></span>
+            <button type="button" id="keep-frame" hidden>Keep frame</button>
+          </div>
           <span class="lock-badge" id="lock-label" hidden><span id="lock-text">Focus locked</span><span class="timing-track" id="timing-track" aria-hidden="true"><i id="timing-needle"></i></span></span>
           <article class="ready-card" id="ready">
             <span class="eyebrow" id="mode-label">Today’s roll</span>
             <h3 id="ready-title">On assignment</h3>
-            <p id="ready-instructions">Drag to pan. Shoot when the focus locks.</p>
+            <p id="ready-instructions">Drag the clue into the box. Shoot when it turns green.</p>
             <button class="button red" id="start">Loading viewfinder…</button>
             <button class="text-button lesson-link" id="lesson" hidden>Practice a shot</button>
           </article>
@@ -42,7 +55,6 @@
             <button class="button red" id="advance">Next assignment <span aria-hidden="true">→</span></button>
             <button class="text-button lesson-link" id="finish-lesson" hidden>Back to today’s roll</button>
           </div>
-          <div class="shutter-bloom" aria-hidden="true"></div>
         </div>
         <div class="control-deck">
           <div class="aux">
@@ -54,7 +66,7 @@
             <span class="eyebrow">Shutter</span>
           </div>
           <div class="aux aux-end">
-            <button class="dial" id="flip" aria-label="Flip lens" aria-pressed="false"><span aria-hidden="true">↻</span><small>Flip</small></button>
+            <button class="dial" id="zoom" aria-label="Toggle telephoto zoom" aria-pressed="false"><span aria-hidden="true">⊕</span><small>2× Zoom</small></button>
             <button class="dial" id="pause" aria-label="Pause"><span class="icon-pause" aria-hidden="true"></span><small>Pause</small></button>
           </div>
         </div>
@@ -64,12 +76,12 @@
         <div class="mini-slots" id="mini-slots" aria-hidden="true"></div>
         <button class="text-button" id="film" type="button">Inspect <span class="icon-arrow" aria-hidden="true"></span></button>
       </div>
-      <p id="tip" class="hint"><span>Drag to pan</span><b>·</b><span>Arrows / Space</span><b>·</b><span>F for flash</span></p>
+      <p id="tip" class="hint"><span>Drag to aim</span><b>·</b><span>WASD / Arrows</span><b>·</b><span>Z Zoom · F Flash · Space Shoot</span></p>
     </section>
     <section class="contact" id="contact" aria-labelledby="result-heading" hidden>
       <div class="result-head">
         <div><span class="eyebrow" id="result-mode">The evening edition</span><h2 id="result-heading">Contact sheet</h2></div>
-        <div class="tally"><strong id="result-score">0</strong><span>/300</span><b id="grade">–</b></div>
+        <div class="tally"><strong id="result-score">0</strong><span id="result-max">/300</span><b id="grade">–</b></div>
       </div>
       <div class="frames" id="frames" aria-label="Choose your favorite exposure"></div>
       <article class="story-card">
@@ -82,10 +94,14 @@
         <div><dt>Streak</dt><dd id="streak">—</dd></div>
         <div><dt>Percentile</dt><dd id="percentile">—</dd></div>
       </dl>
+      <p id="lens-badge" class="lens-badge" hidden></p>
       <p id="save-state" class="save-state" role="status"></p>
       <button class="button red publish" id="publish">Publish Scoop to Comments <span class="icon-arrow" aria-hidden="true"></span></button>
       <nav class="result-nav" aria-label="More actions">
+        <button class="text-button" id="browse-scoops" hidden>Browse today’s scoops</button>
+        <button class="text-button" id="stage-scoop" hidden>Stage a Scoop</button>
         <button class="text-button" id="practice">Practice</button>
+        <button class="text-button" id="next-level" hidden>Next level</button>
         <button class="text-button" id="board">Standings</button>
         <button class="text-button" id="join">Join</button>
       </nav>

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { dayAt, edition, evaluate, grade, validateExposure } from '../shared/roll.ts';
+import { dayAt, edition, evaluate, evaluateLensRule, grade, validateExposure, type CustomScoop } from '../shared/roll.ts';
 import type { Bootstrap, Result, Run, Score } from '../shared/contracts.ts';
 import { read, type Store } from './store.ts';
 
-export type Viewer = { id: string; username: string; subreddit: string };
+export type Viewer = { id: string; username: string; subreddit: string; postId?: string; post?: CustomScoop; author?: string };
 export type Profile = { days: string[]; best: number; name: string };
 export const graceMs = 15 * 60_000;
 
@@ -71,7 +71,8 @@ export class Daily {
       if (clean.length < 3) return { result: updated, writes: [{ key, value: updated }] };
       const details = clean.map((shot, index) => evaluate(deck.shots[index], shot));
       const score = details.reduce((sum, shot) => sum + shot.score, 0);
-      const result: Result = { score, grade: grade(score), details };
+      const lensCheck = evaluateLensRule(deck.bonusLens, deck, clean);
+      const result: Result = { score, grade: grade(score), details, bonusLens: { label: lensCheck.label, earned: lensCheck.earned } };
       updated.result = result;
       const previous = read<Profile>(owner);
       const days = [...new Set([...(previous?.days ?? []), day])].sort().slice(-730);
@@ -108,7 +109,8 @@ export class Daily {
       const { day: date, venue, number } = edition(dayAt(-i - 1, day));
       return { day: date, number, venue };
     });
-    return { edition: edition(day), archive, run, board, standing: run?.result && await this.standing(day, run.result.score),
+    return { edition: edition(day), archive, ...(viewer.post && { custom: viewer.post }), ...(viewer.author && { author: viewer.author }),
+      run, board, standing: run?.result && await this.standing(day, run.result.score),
       streak: streak(profile, day), best: profile?.best ?? 0, frontPage, signedIn: !!viewer.id, identity: viewer.id, subreddit: viewer.subreddit };
   }
 }

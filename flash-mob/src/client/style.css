@@ -175,6 +175,12 @@ h1 span {
   color: var(--dim);
   display: block;
 }
+.front-link {
+  display: inline-block;
+  min-height: 28px;
+  padding: 2px 0 0;
+  text-decoration: none;
+}
 .teaser {
   background: #fff2d7;
   padding: 4px 4px 0;
@@ -251,6 +257,10 @@ h1 span {
   align-items: end;
   flex-direction: column;
   gap: 2px;
+}
+.mast-links {
+  display: flex;
+  gap: 0.4rem;
 }
 .archive-tab {
   min-height: 44px;
@@ -431,6 +441,48 @@ h1 span {
 #lens-label {
   margin-left: auto;
 }
+.burst-pill {
+  margin-left: 6px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(34, 21, 30, 0.72);
+  border: 1px solid #d5ab6d;
+  color: #ffe7b0;
+  font-size: 0.5rem;
+}
+.burst-feedback {
+  position: absolute;
+  inset: 42px 12px auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+.burst-toast,
+#keep-frame {
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: rgba(45, 27, 37, 0.92);
+  border: 1px solid #e4ba75;
+  color: #fff2cf;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 4px 12px rgba(15, 7, 15, 0.45);
+}
+#keep-frame {
+  min-height: 44px;
+  background: #f3d397;
+  border-color: #ffeac0;
+  color: #2d2029;
+  pointer-events: auto;
+}
+.camera[data-zoom="true"] .focus-target {
+  width: 31%;
+  height: 31%;
+}
 .cue,
 .lock-badge {
   position: absolute;
@@ -445,6 +497,11 @@ h1 span {
 }
 .cue {
   left: 20px;
+  right: 20px;
+  width: fit-content;
+  margin-inline: auto;
+  text-align: center;
+  font-size: 0.7rem;
   color: #ffe5b0;
   background: #36232cd9;
   border: 1px solid #c59d62;
@@ -544,6 +601,19 @@ h1 span {
   background: #593d42;
   border-color: #d6a664;
   color: #ffe4a4;
+}
+.dial.dial-need {
+  border-color: #ffd86b;
+  box-shadow: 0 0 0 2px rgba(255, 216, 107, 0.45);
+  animation: dialPulse 1.1s ease-in-out infinite;
+}
+.dial.dial-warn {
+  border-color: #ff6b6b;
+  box-shadow: 0 0 0 2px rgba(255, 107, 107, 0.55);
+}
+@keyframes dialPulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(255, 216, 107, 0.35); }
+  50% { box-shadow: 0 0 0 4px rgba(255, 216, 107, 0.78); }
 }
 .dial:disabled {
   opacity: 0.6;
@@ -839,7 +909,9 @@ h1 span {
 }
 .result-nav {
   display: flex;
-  justify-content: space-around;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
   margin-top: 3px;
 }
 .result-nav button {
@@ -977,6 +1049,33 @@ dialog::backdrop {
     width: min(100%, calc((100svh - 186px) * 720 / 570));
     max-height: calc(100svh - 186px);
   }
+  .camera[data-stage="ready"] .aperture {
+    touch-action: pan-y;
+  }
+  .ready-card {
+    inset: auto 4% 5%;
+    max-height: 90%;
+    overflow: auto;
+    padding: 7px;
+  }
+  .ready-card .eyebrow {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    letter-spacing: 0.08em;
+    font-size: 0.52rem;
+  }
+  .ready-card h3 {
+    font-size: 1.3rem;
+  }
+  .ready-card p {
+    margin-bottom: 5px;
+  }
+  .ready-card .button {
+    min-width: 0;
+    padding-inline: 0.65rem;
+  }
   .world {
     max-height: calc(100svh - 186px);
     width: 100%;
@@ -1004,13 +1103,36 @@ dialog::backdrop {
     grid-template-columns: 1fr 1fr;
     column-gap: 12px;
   }
+  .contact h2 {
+    font-size: 1.38rem;
+  }
   .result-head,
   .result-nav {
     grid-column: 1 / -1;
-    margin-block: 0 4px;
+    margin-block: 0 2px;
+  }
+  .frames button canvas {
+    aspect-ratio: 1.5;
   }
   .story-card {
     margin-top: 0;
+    padding: 2px 0;
+  }
+  .story-card h3 {
+    font-size: 0.94rem;
+    margin: 0.1rem 0;
+  }
+  .stats {
+    padding: 0.18rem 0;
+  }
+  .lens-badge {
+    margin: 2px 0 0;
+    padding: 2px 6px;
+    font-size: 0.56rem;
+    line-height: 1.2;
+  }
+  .publish {
+    margin-top: 2px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1097,3 +1219,30 @@ dialog::backdrop {
   margin-bottom: 3px;
 }
 .teaser figcaption span { font-size: .59rem; }
+.lens-chip {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: rgba(243, 211, 151, 0.16);
+  border: 1px solid #d5ab6d;
+  color: #ffe7b0;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.lens-badge {
+  margin: 6px 0 2px;
+  padding: 6px 9px;
+  border-radius: 4px;
+  background: #ebe0c4;
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.lens-badge.earned {
+  background: #e5f1cf;
+  border-color: #6b8e3d;
+  color: #263814;
+}

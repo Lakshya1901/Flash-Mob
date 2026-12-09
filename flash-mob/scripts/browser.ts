@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium, type Page } from 'playwright-core';
-import { dayAt, demoDay, edition, reference } from '../src/shared/roll.ts';
+import { dayAt, demoDay, edition, fps, moment, reference } from '../src/shared/roll.ts';
+import { bonusLevels } from '../src/shared/levels.ts';
 import type { Bootstrap, Run } from '../src/shared/contracts.ts';
 
-const evidence = process.env.FLASH_EVIDENCE_DIR ?? 'evidence/m3';
+const evidence = process.env.FLASH_EVIDENCE_DIR ?? 'test/screenshots';
 const plan = edition(demoDay);
 const server = spawn(process.execPath, ['--import', 'tsx', 'scripts/local.ts', '0', demoDay], {
   env: { ...process.env, FLASH_TEST_CONTROLS: '1' }, stdio: ['ignore', 'pipe', 'inherit'],
@@ -40,31 +41,49 @@ async function layout(page: Page, selector: string) {
   assert.ok(scroll[0] <= width + 1 && scroll[1] <= height + 1, 'Page overflow: ' + scroll.join('×') + ' at ' + width + '×' + height);
 }
 
-async function touchAim(page: Page, target: number) {
+async function touchAim(page: Page, targetX: number, targetY = 0) {
   const view = await page.locator('.world').boundingBox();
   assert.ok(view);
   const pan = Number(await frame(page).getAttribute('data-pan'));
-  const reverse = await frame(page).getAttribute('data-reverse') === 'true';
-  const dx = (pan - target) / 1263 * view.width * (reverse ? -1 : 1);
+  const panY = Number(await frame(page).getAttribute('data-pan-y'));
+  const zoom = await frame(page).getAttribute('data-zoom') === 'true';
+  const sensitivity = 1263 / (zoom ? 1.52 : 1);
+  const dx = (pan - targetX) / sensitivity * view.width;
+  const dy = (panY - targetY) / (sensitivity * 0.72) * view.height;
   const start = { x: view.x + view.width * 0.5, y: view.y + view.height * 0.55 };
   const cdp = await page.context().newCDPSession(page);
   try {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x + dx, y: start.y }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x + dx, y: start.y + dy }] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   } finally { await cdp.detach(); }
 }
 
 async function captured(page: Page, index: number) {
   const [lo, hi] = plan.shots[index].windows[0];
-  await page.waitForFunction(({ cue }) => Number(document.querySelector<HTMLElement>('.camera')!.dataset.tick) >= cue,
-    { cue: Math.floor((lo + hi) / 2) - 7 });
-  await page.locator('.camera[data-locked=true]').waitFor();
-  if (index === 0) await page.getByText('Peak moment', { exact: true }).waitFor();
-  if (index === 0) await page.screenshot({ path: evidence + '/flash-lock.png', animations: 'disabled' });
-  if (index === 2) await page.screenshot({ path: evidence + '/flash-reverse.png', animations: 'disabled' });
-  await controls(page, 'Take photo').focus();
-  await page.keyboard.press('Space');
+  const peak = Math.floor((lo + hi) / 2);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2_000));
+  try {
+    const advanceTo = async (tick: number) => page.clock.runFor(Math.max(1, Math.ceil((tick - await visibleClock(page)) * 1000 / fps)));
+    await advanceTo(lo - 24);
+    const pose = moment(plan.shots[index], peak);
+    await touchAim(page, pose.target + (index === 0 ? 30 : 0), pose.targetY);
+    await advanceTo(peak + 2);
+    assert.equal(await page.locator('#lock-text').textContent(), 'Peak moment', 'Assignment ' + (index + 1) + ', tick ' + await visibleClock(page));
+    if (index === 0) await page.screenshot({ path: evidence + '/flash-lock.png', animations: 'disabled' });
+    if (index === 2) await page.screenshot({ path: evidence + '/flash-zoom.png', animations: 'disabled' });
+    await controls(page, 'Take photo').focus();
+    await page.keyboard.press('Space');
+  } finally { await page.clock.resume(); }
+  const keep = controls(page, /^Keep best · \d+ pts$/);
+  if (index === 0) {
+    await keep.waitFor();
+    assert.equal(await page.locator('#burst-left').textContent(), '1 FRAME');
+    assert.ok(Number((await keep.textContent())?.match(/\d+/)?.[0]) >= 82);
+    assert.equal((await localCall(page, '/api/bootstrap') as Bootstrap).run?.shots.length, 0);
+    await page.screenshot({ path: evidence + '/flash-keep-frame.png', animations: 'disabled' });
+  }
+  if (await keep.isVisible()) await keep.click();
   await print(page);
 }
 
@@ -94,6 +113,7 @@ try {
     AudioContext.prototype.suspend = function () { audit.suspend++; return suspend.call(this); };
   });
   const page = await mobile.newPage();
+  await page.clock.install();
   const watch = (page: Page) => {
     page.setDefaultTimeout(12_000);
     page.on('pageerror', (error) => errors.push(error.message));
@@ -105,15 +125,22 @@ try {
   const novice = await browser.newPage({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true });
   watch(novice);
   await novice.goto(endpoint + '/game.html?as=NewPhotographer');
+  await ready(novice);
+  await novice.setViewportSize({ width: 667, height: 375 });
+  const readyBox = await novice.locator('.ready-card').boundingBox();
+  const viewBox = await novice.locator('.aperture').boundingBox();
+  assert.ok(readyBox && viewBox && readyBox.y >= viewBox.y);
+  assert.equal(await novice.locator('.ready-card').evaluate((card) => card.scrollHeight <= card.clientHeight + 1), true);
+  await novice.setViewportSize({ width: 375, height: 667 });
   await controls(novice, 'Practice a shot').tap();
   await controls(novice, 'Take photo').tap();
   await novice.getByText(/clue is right of center/).waitFor();
   await controls(novice, 'Try the practice shot again').tap();
-  await touchAim(novice, plan.shots[0].center);
+  await touchAim(novice, 310, -20);
   await novice.getByText('Shoot now', { exact: true }).waitFor();
   await novice.screenshot({ path: evidence + '/flash-practice.png', animations: 'disabled' });
   await controls(novice, 'Take photo').tap();
-  await novice.getByText(/You caught it/).waitFor();
+  await novice.getByText(/Sharp shot!/).waitFor();
   await controls(novice, 'Back to today’s roll').tap();
   await ready(novice);
   assert.equal((await localCall(novice, '/api/bootstrap') as Bootstrap).run, undefined);
@@ -121,9 +148,11 @@ try {
   await novice.locator('[data-stage=active]').waitFor();
   assert.equal((await localCall(novice, '/api/bootstrap') as Bootstrap).run?.shots.length, 0);
   await novice.close();
+
   watch(page);
   await page.goto(endpoint + '/preview.html?as=LocalPilot');
   await page.getByText(/ED. 25/).waitFor();
+  await page.getByText(/Editor’s sample/).waitFor();
   assert.equal(await page.getByRole('button').count(), 1);
   await layout(page, '.front');
   await page.screenshot({ path: evidence + '/flash-inline.png', animations: 'disabled' });
@@ -136,11 +165,12 @@ try {
   assert.equal(await page.evaluate(() => window.audit.resume), 0);
 
   await start(page);
+  assert.equal(await page.locator('#cue').isHidden(), true);
   await controls(page, 'Mute audio').tap();
   assert.equal(await controls(page, 'Unmute audio').getAttribute('aria-pressed'), 'true');
   assert.ok(await page.evaluate(() => window.audit.suspend > 0));
-  const firstTarget = reference(plan.shots[0]).commands[0][2];
-  await touchAim(page, firstTarget);
+  const firstPose = moment(plan.shots[0], Math.floor((plan.shots[0].windows[0][0] + plan.shots[0].windows[0][1]) / 2));
+  await touchAim(page, firstPose.target, firstPose.targetY);
   assert.equal(await page.locator('#tip').isHidden(), true);
   await controls(page, 'Pause').click();
   await page.getByRole('dialog', { name: 'Viewfinder paused' }).waitFor();
@@ -148,16 +178,19 @@ try {
   await page.waitForTimeout(230);
   assert.equal(await visibleClock(page), pausedAt);
   await controls(page, 'Resume viewfinder').tap();
+  // Fire an early burst frame to confirm non-blocking burst feedback before nailing the scoop!
+  await controls(page, 'Take photo').tap();
+  await page.getByText(/2 left/).waitFor();
+  assert.equal(await controls(page, /^Keep best/).isVisible(), true);
   await captured(page, 0);
   assert.match(await page.locator('#print-caption').textContent() ?? '', /Count Vale/);
-  const first = (await copies(page))[0];
+  const first = (await copies(page)).at(-1)!;
   assert.equal(await photo(page, '#developing canvas'), first);
   await writeFile(evidence + '/flash-bouquet-exposure.png', Buffer.from(first.split(',')[1], 'base64'));
   await controls(page, /Next assignment/).tap();
   await controls(page, 'Arm flash').tap();
-  await touchAim(page, reference(plan.shots[1]).commands[0][2]);
   await captured(page, 1);
-  const saved = (await copies(page)).slice();
+  const saved = [first, (await copies(page)).at(-1)!];
   await page.waitForFunction(async () => (await (await fetch('/api/bootstrap')).json()).run?.shots?.length === 2);
   await page.reload();
   await ready(page);
@@ -166,12 +199,11 @@ try {
   assert.equal(await photo(page, '#mini-slots canvas:nth-child(1)'), saved[0]);
   assert.equal(await photo(page, '#mini-slots canvas:nth-child(2)'), saved[1]);
   await startAfterRestore();
-  await controls(page, 'Flip lens').tap();
-  await frame(page).and(page.locator('[data-reverse=true]')).waitFor();
-  await touchAim(page, reference(plan.shots[2]).commands[0][2]);
+  await controls(page, 'Switch to 2× telephoto zoom').tap();
+  await frame(page).and(page.locator('[data-zoom=true]')).waitFor();
   await mobile.setOffline(true);
   await captured(page, 2);
-  const third = (await copies(page))[0];
+  const third = (await copies(page)).at(-1)!;
   assert.ok(third && new Set([...saved, third]).size === 3);
   await controls(page, /See contact sheet/).tap();
   await page.getByRole('heading', { name: 'Contact sheet' }).waitFor();
@@ -209,9 +241,16 @@ try {
   await page.screenshot({ path: evidence + '/flash-headline.png', animations: 'disabled' });
   await controls(page, 'Post my scoop').tap();
   await controls(page, /Open published scoop/).waitFor();
+  await controls(page, 'Browse today’s scoops').waitFor();
+  await controls(page, 'Browse today’s scoops').tap();
+  await page.getByRole('heading', { name: new RegExp(`Edition ${plan.number} scoops`) }).waitFor();
+  await page.getByText(/LocalPilot/).first().waitFor();
+  const commentHref = await page.locator('#dialog-body a.text-button').first().getAttribute('href');
+  assert.match(commentHref ?? '', /\/local\/comments\/t1_flash/);
+  await controls(page, 'Close dialog').tap();
   const snapshot = await localCall(page, '/__test/community');
   assert.equal(snapshot.comments.length, 1);
-  assert.match(snapshot.comments[0].body, /Shot 1 · .*\n>!Something Borrowed, Bouquet Included/);
+  assert.match(snapshot.comments[0].body, /Shot 1 · \*\*\d+\/100\*\* · 1× Wide · \d+\.\ds +\n>!Something Borrowed, Bouquet Included/);
   await controls(page, /Open published scoop/).tap();
   await controls(page, 'Close dialog').tap();
   await controls(page, 'Join').tap();
@@ -232,6 +271,13 @@ try {
     await page.getByRole('button', { name: /^Play / }).nth(i).tap();
     await ready(page);
     await start(page);
+    // Firing 3 burst snaps completes an unranked archive roll quickly!
+    for (const left of ['2 FRAMES', '1 FRAME']) {
+      await controls(page, 'Take photo').tap();
+      await page.getByText(left).waitFor();
+      const cooledAt = await visibleClock(page) + 14;
+      await page.waitForFunction((t) => Number(document.querySelector<HTMLElement>('.camera')!.dataset.tick) >= t, cooledAt);
+    }
     await controls(page, 'Take photo').tap();
     await print(page);
   }
@@ -248,11 +294,19 @@ try {
   await ready(landscape);
   await layout(landscape, '.film-strip');
   await landscape.screenshot({ path: evidence + '/flash-landscape.png', animations: 'disabled' });
-  await landscape.clock.install();
+  await landscape.clock.pauseAt(await landscape.evaluate(() => Date.now() + 2_000));
   await start(landscape);
-  await landscape.clock.runFor(12_300);
+  await landscape.keyboard.down('ArrowLeft');
+  await landscape.clock.runFor(450);
+  await landscape.keyboard.up('ArrowLeft');
+  await landscape.clock.runFor(2_200);
+  assert.ok(await landscape.locator('#cue').isHidden());
+  await landscape.clock.runFor(1_000);
+  assert.equal(await landscape.locator('#cue').textContent(), '→');
+  await landscape.clock.runFor(10_000);
   await print(landscape);
   assert.match(await landscape.locator('#print-caption').textContent() ?? '', /expired/);
+  await landscape.clock.resume();
   await landscape.close();
 
   const desktop = await browser.newPage({ viewport: { width: 920, height: 680 } });
@@ -267,12 +321,16 @@ try {
     : reference(assignment));
   await localCall(desktop, '/api/checkpoint', { ...next, shots });
   const reply = await localCall(desktop, '/api/publish', { day: demoDay, shot: 2 });
+  const published = await localCall(desktop, '/__test/community') as { comments: { id: string; body: string }[] };
+  assert.match(published.comments.find((comment) => comment.id === reply.id)?.body ?? '', /Shot 3 · \*\*\d+\/100\*\* · 2× Telephoto/);
   await localCall(page, '/__test/comments', { id: recorded.share.id, score: 8 });
   await localCall(desktop, '/__test/comments', { id: reply.id, score: 6 });
   await localCall(desktop, '/__test/clock', { date: dayAt(1, demoDay) + 'T00:30:00Z' });
   await localCall(desktop, '/internal/close-edition', {});
   await desktop.goto(endpoint + '/preview.html');
   await desktop.getByText(/TOP SCOOP · u\/LocalPilot/).waitFor();
+  await desktop.locator('#read-winner').waitFor();
+  assert.match(await desktop.locator('#read-winner').getAttribute('href') ?? '', /\/local\/comments\/t1_flash/);
   assert.equal(await photo(desktop, '#teaser canvas'), first);
   await desktop.screenshot({ path: evidence + '/flash-winning-preview.png', animations: 'disabled' });
   await desktop.getByText(/Something Borrowed, Bouquet Included/).waitFor();
@@ -286,15 +344,77 @@ try {
   await desktop.goto(endpoint + '/preview.html');
   const final = await localCall(desktop, '/__test/community');
   assert.deepEqual(final.flair, ['LocalPilot']);
+
+  // Verify two days sharing the same hub thread filter "Browse today's scoops" strictly by current edition day
+  const day2 = dayAt(1, demoDay);
+  await desktop.goto(endpoint + '/game.html?as=DayTwoScooper');
+  await ready(desktop);
+  const d2Plan = edition(day2);
+  const d2Roll = await localCall(desktop, '/api/start', {}) as Run;
+  await localCall(desktop, '/api/checkpoint', { ...d2Roll, shots: d2Plan.shots.map((a) => reference(a)) });
+  await localCall(desktop, '/api/publish', { day: day2, shot: 0 });
+  await desktop.reload();
+  await controls(desktop, 'Browse today’s scoops').waitFor();
+  await controls(desktop, 'Browse today’s scoops').click();
+  await desktop.getByRole('heading', { name: new RegExp(`Edition ${d2Plan.number} scoops`) }).waitFor();
+  await desktop.getByText(/u\/DayTwoScooper/).waitFor();
+  assert.equal(await desktop.getByText(/u\/LocalPilot/).count(), 0);
+  const d2Href = await desktop.locator('#dialog-body a.text-button').first().getAttribute('href');
+  assert.match(d2Href ?? '', /\/local\/comments\/t1_flash/);
+  await controls(desktop, 'Close dialog').click();
+  await controls(desktop, 'Stage a Scoop').click();
+  await page.getByText(/Pick a venue/i).count().catch(() => 0);
+  await desktop.getByRole('button', { name: 'Publish Challenge Post' }).click();
+  const stagedHref = await desktop.locator('#dialog-body a.text-button').first().getAttribute('href');
+  assert.match(stagedHref ?? '', /\/preview\.html\?post=t3_scoop/);
+  await desktop.goto(endpoint + stagedHref!);
+  await desktop.getByText(/CUSTOM SCOOP · u\/DayTwoScooper/).waitFor();
+  await controls(desktop, /Open viewfinder/).click();
+  await ready(desktop);
+  assert.match(await desktop.locator('#shot-number').textContent() ?? '', /01 \/ 01/);
+  await desktop.goto(endpoint + '/preview.html');
+
   await localCall(desktop, '/__test/comments', { id: recorded.share.id, excluded: true });
   await localCall(desktop, '/internal/eligibility', {});
   await desktop.reload();
   await desktop.getByText(/TOP SCOOP · u\/SecondReporter/).waitFor();
   assert.notEqual(await photo(desktop, '#teaser canvas'), first);
+
+  const levels = await mobile.newPage();
+  watch(levels);
+  await levels.setViewportSize({ width: 320, height: 667 });
+  await levels.clock.install();
+  await levels.goto(endpoint + '/game.html?as=LevelTester');
+  await ready(levels);
+  await layout(levels, '.mast');
+  for (const [index, level] of bonusLevels.entries()) {
+    await controls(levels, 'Levels').tap();
+    await controls(levels, `${index + 1}. ${level.title}`).tap();
+    await ready(levels);
+    assert.equal(await levels.locator('#ready-title').textContent(), level.title);
+    assert.match(await levels.locator('#shot-number').textContent() ?? '', /01 \/ 01/);
+  }
+  await controls(levels, 'Levels').tap();
+  await controls(levels, '1. The Bouquet Relay').tap();
+  await ready(levels);
+  await levels.clock.pauseAt(await levels.evaluate(() => Date.now() + 2_000));
+  await controls(levels, 'Start level').tap();
+  await levels.clock.runFor(12_000);
+  await print(levels);
+  await controls(levels, 'See contact sheet →').tap();
+  await controls(levels, 'Retry level').waitFor();
+  assert.equal(await levels.locator('#result-max').textContent(), '/100');
+  assert.ok(await levels.locator('#publish').isHidden());
+  assert.equal((await localCall(levels, '/api/bootstrap?as=LevelTester') as Bootstrap).run, undefined);
+  await controls(levels, 'Next level').tap();
+  await ready(levels);
+  assert.equal(await levels.locator('#ready-title').textContent(), 'Cake in the Crowd');
+  await levels.clock.resume();
+  await levels.close();
+
   assert.deepEqual(errors, []);
   console.log('Local Chromium · edition ' + plan.number + ' · ' + demoDay + ' UTC · official score ' + result + '/300 (S)');
-  console.log('Passed feed expansion, phone touch, silent lock, pause, reverse + flash, 2-photo restore, offline retry, 5 archives, practice timeout, layout, publishing, Join and second-player winner/moderation/flair.');
-  console.log('Canvas data equality passed at shutter, after reload and in next-day winner preview.');
+  console.log('Passed feed expansion, 2D touch, 3-frame burst and best-frame selection, silent lock, pause, 2x zoom + flash, 2-photo restore, offline retry, 5 archives, practice timeout, layout, publishing, Join and second-player winner/moderation/flair.');
 
   async function startAfterRestore() {
     await controls(page, 'Open shutter').tap();

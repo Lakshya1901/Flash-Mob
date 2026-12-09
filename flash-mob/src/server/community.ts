@@ -1,19 +1,21 @@
-import { caption, dayAt, edition, gags, scoopHeadlines } from '../shared/roll.ts';
-import type { FrontPage, Published, Run } from '../shared/contracts.ts';
+import { caption, dayAt, edition, fps, gags, replay, scoopHeadlines, type CustomScoop } from '../shared/roll.ts';
+import type { FrontPage, Published, Run, ScoopItem } from '../shared/contracts.ts';
 import { boardKey, currentDay, GameError, graceMs, profileKey, runKey, type Profile, type Viewer } from './daily.ts';
 import { read, type Store } from './store.ts';
 
 export type Comment = Published & { username: string; parent: string; body: string; score: number; excluded: boolean };
 export interface RedditActions {
   parent(): Promise<string | undefined>;
+  threadUrl?(subreddit: string): Promise<string | undefined>;
   submit(parent: string, body: string, viewer: Viewer): Promise<Comment>;
   find(viewer: Viewer, parent: string, body: string): Promise<Comment | undefined>;
   comment(id: string): Promise<Comment | undefined>;
   join(viewer: Viewer): Promise<void>;
   award(username: string): Promise<'applied' | 'already' | 'preserved' | 'pending'>;
+  publishPost?(spec: CustomScoop, viewer: Viewer): Promise<Published>;
 }
 type Filing = { parent: string; body: string; shot: number; angle?: number; published?: Published };
-type Scoop = { day: string; id: string; commentId: string; username: string; votes: number; shot: number; angle?: number; at: number };
+type Scoop = { day: string; id: string; commentId: string; url?: string; username: string; votes: number; shot: number; angle?: number; at: number };
 type Issue = { offset: number; best?: Scoop; done?: true; observedAt?: number };
 
 const filingKey = (day: string, id: string) => `file:${day}:${id}`;
@@ -25,7 +27,9 @@ export function shareBody(run: Run, shot: number, angle = 0) {
   const assignment = deck.shots[shot];
   const result = run.result!.details[shot];
   const recipe = run.shots[shot];
-  return `**Flash Mob · Edition ${deck.number} · ${run.result!.grade}**  \nShot ${shot + 1} · ${result.score} pts · ${(recipe.tick / 60).toFixed(1)}s  \n>!${scoopHeadlines(assignment, result)[angle]}. ${caption(assignment, result)}!<\n\nFlash desk receipt ${run.id}.`;
+  const lens = replay(assignment, recipe).zoom ? '2× Telephoto' : '1× Wide';
+  const bonus = run.result?.bonusLens?.earned ? `\n★ Bonus Lens Earned: **${run.result.bonusLens.label}**` : '';
+  return `**Flash Mob · Edition ${deck.number} · ${run.result!.grade}**  \nShot ${shot + 1} · **${result.score}/100** · ${lens} · ${(recipe.tick / fps).toFixed(1)}s  \n>!${scoopHeadlines(assignment, result)[angle]}. ${caption(assignment, result)}!<\n\nFlash desk receipt ${run.id}.${bonus}`;
 }
 
 function recognizable(comment: Comment, filing: Filing, name?: string) {
@@ -77,17 +81,81 @@ export class Newsroom {
     }));
   }
 
+  async threadUrl(subreddit: string) {
+    if (this.reddit.threadUrl) return this.reddit.threadUrl(subreddit);
+    const parent = await this.reddit.parent();
+    if (!parent) return undefined;
+    const sub = subreddit.replace(/^r\//, '').trim();
+    return sub && !sub.includes(' ') ? `https://www.reddit.com/r/${sub}/comments/${parent.replace(/^t3_/, '')}` : undefined;
+  }
+
+  async scoops(day = currentDay(this.clock())): Promise<ScoopItem[]> {
+    const rows = await this.store.range(indexKey(day), 0, 49);
+    const deck = edition(day);
+    const items = await Promise.all(rows.map(async ({ member }) => {
+      const [filing, profile, run] = await Promise.all([
+        this.store.get<Filing>(filingKey(day, member)),
+        this.store.get<Profile>(profileKey(member)),
+        this.store.get<Run>(runKey(day, member)),
+      ]);
+      if (!filing?.published || !run?.result) return undefined;
+      const live = await this.reddit.comment(filing.published.id).catch(() => undefined);
+      if (!live || !recognizable(live, filing, profile?.name)) return undefined;
+      const assignment = deck.shots[filing.shot];
+      const detail = run.result.details[filing.shot];
+      if (!assignment || !detail) return undefined;
+      const headline = filing.angle === undefined
+        ? gags[assignment.gag].headline
+        : scoopHeadlines(assignment, detail)[filing.angle] ?? gags[assignment.gag].headline;
+      return {
+        id: live.id,
+        url: live.url || filing.published.url,
+        username: live.username,
+        headline,
+        caption: caption(assignment, detail),
+        score: detail.score,
+        votes: live.score,
+        grade: run.result.grade,
+        shot: filing.shot,
+        at: live.at,
+      } satisfies ScoopItem;
+    }));
+    return items.filter((item): item is ScoopItem => !!item)
+      .sort((a, b) => b.votes - a.votes || b.score - a.score || a.at - b.at || a.id.localeCompare(b.id));
+  }
+
   async frontPage(): Promise<FrontPage> {
     const day = dayAt(-1, currentDay(this.clock()));
-    const issue = await this.store.get<Issue>(issueKey(day));
+    let issue = await this.store.get<Issue>(issueKey(day));
     if (issue?.done && issue.best) {
-      const { id, username, shot, votes } = issue.best;
-      const run = await this.store.get<Run>(runKey(day, id));
+      const winner = issue.best;
+      const filing = await this.store.get<Filing>(filingKey(day, winner.id));
+      const live = filing?.published ? await this.reddit.comment(filing.published.id).catch(() => undefined) : undefined;
+      if (!live || !filing || !recognizable(live, filing, winner.username)) {
+        await this.close(day, true);
+        issue = await this.store.get<Issue>(issueKey(day));
+      }
+    }
+    if (issue?.done && issue.best) {
+      const { id, username, shot, votes, url } = issue.best;
+      const [run, filing] = await Promise.all([
+        this.store.get<Run>(runKey(day, id)),
+        url ? undefined : this.store.get<Filing>(filingKey(day, id)),
+      ]);
       if (run?.result && run.shots[shot]) {
         const assignment = edition(day).shots[shot];
         const title = issue.best.angle === undefined ? gags[assignment.gag].headline :
           scoopHeadlines(assignment, run.result.details[shot])[issue.best.angle];
-        return { status: 'winner', day, username, shot, votes, title, exposure: run.shots[shot] };
+        return {
+          status: 'winner',
+          day,
+          username,
+          shot,
+          votes,
+          title,
+          exposure: run.shots[shot],
+          url: url ?? filing?.published?.url,
+        };
       }
     }
     const candidates = await this.store.size(indexKey(day));
@@ -122,7 +190,7 @@ export class Newsroom {
         if (!filing?.published) return;
         const live = await this.reddit.comment(filing.published.id);
         if (!live || !recognizable(live, filing, profile?.name)) return;
-        return { day, id: member, shot: filing.shot, angle: filing.angle, username: live.username, votes: live.score, at: live.at, commentId: live.id };
+        return { day, id: member, shot: filing.shot, angle: filing.angle, username: live.username, votes: live.score, at: live.at, commentId: live.id, url: live.url };
       }));
       const best = [previous?.best, ...candidates].filter((value): value is Scoop => !!value)
         .sort((a, b) => b.votes - a.votes || a.at - b.at || a.commentId.localeCompare(b.commentId))[0];

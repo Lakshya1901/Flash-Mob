@@ -1,9 +1,35 @@
 import { navigateTo, showForm } from '@devvit/web/client';
-import { caption, clamp, createCamera, dayAt, edition, evaluate, fps, gags, grade, reference, scoopHeadlines, venues,
-  type Assignment, type Camera, type Command, type Edition, type Exposure, type InputKind } from '../shared/roll.ts';
-import type { BoardRow, Bootstrap, Mode, Published, Run, Score } from '../shared/contracts.ts';
+import {
+  caption,
+  clamp,
+  createCamera,
+  customEdition,
+  dayAt,
+  edition,
+  evaluate,
+  evaluateLensRule,
+  fps,
+  gags,
+  grade,
+  lensRuleInfo,
+  parseCustomScoop,
+  reference,
+  scoopHeadlines,
+  venues,
+  type Assignment,
+  type Camera,
+  type Command,
+  type CustomScoop,
+  type Edition,
+  type Exposure,
+  type InputKind,
+  type LensRule,
+  type ShotResult,
+} from '../shared/roll.ts';
+import { bonusEdition, bonusLevels, type BonusLevel } from '../shared/levels.ts';
+import type { BoardRow, Bootstrap, Mode, Published, Run, ScoopsResponse, Score } from '../shared/contracts.ts';
 import { clearLocal, el, errorMessage, isLocal, loadDesk, readLocal, request, RequestError, writeLocal } from './api.ts';
-import { loadArt, paint, reprint, targetX, width, type Art } from './scene.ts';
+import { height, loadArt, paint, reprint, targetX, targetY, width, type Art } from './scene.ts';
 import { Sound } from './sound.ts';
 
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -13,19 +39,24 @@ const aperture = el('aperture');
 const modal = el<HTMLDialogElement>('modal');
 const dialogBody = el('dialog-body');
 const sound = new Sound();
-type Stage = 'loading' | 'ready' | 'active' | 'print' | 'result';
-type Desk = Pick<Bootstrap, 'edition' | 'archive' | 'signedIn' | 'identity' | 'subreddit' | 'streak' | 'standing' | 'run'> & Partial<Pick<Bootstrap, 'frontPage'>>;
-type SavedRoll = { run: Run; standing?: Score; streak?: number };
 
+type Stage = 'loading' | 'ready' | 'active' | 'print' | 'result';
+type Desk = Pick<Bootstrap, 'edition' | 'archive' | 'signedIn' | 'identity' | 'subreddit' | 'streak' | 'standing' | 'run' | 'threadUrl' | 'custom' | 'author'> & Partial<Pick<Bootstrap, 'frontPage'>>;
+type SavedRoll = { run: Run; standing?: Score; streak?: number };
+type SnapCandidate = { exposure: Exposure; paper: HTMLCanvasElement; result: ShotResult };
+
+const maxFrames = 3;
 let stage: Stage = 'loading';
 let desk: Desk;
 let deck: Edition;
 let art: Art;
 let mode: Mode;
+let bonusLevel: BonusLevel | undefined;
 let run: Run | undefined;
 let standing: Score | undefined;
 let shots: Exposure[] = [];
 let prints: HTMLCanvasElement[] = [];
+let bestFrame: SnapCandidate | undefined;
 let commands: Command[] = [];
 let lastFrame: Camera;
 let assignment: Assignment;
@@ -34,15 +65,21 @@ let animation: number | undefined;
 let lesson = false;
 let tick = 0;
 let aim = 0;
+let aimY = 0;
 let flash = false;
-let reverse = false;
+let zoom = false;
+let framesLeft = maxFrames;
+let cooldownUntil = 0;
+let toastUntil = 0;
+let offscreenSince: number | undefined;
 let previousTime = 0;
 let carry = 0;
-let activeKey = '';
-let drag: { id: number; x: number; aim: number } | undefined;
+const heldKeys = new Set<string>();
+let drag: { id: number; x: number; y: number; aimX: number; aimY: number } | undefined;
 let favorite = 0;
 let blocked = false;
 let saving: Promise<void> | undefined;
+let retryTimer: number | undefined;
 let acknowledged = false;
 let saveMessage = '';
 let joined = false;
@@ -55,7 +92,9 @@ const set = (id: string, text: string) => {
 const hidden = (id: string, yes: boolean) => { el(id).hidden = yes; };
 const dayKey = (day: string) => 'outbox:' + desk.identity + ':' + day;
 const deskKey = 'desk';
-const issueName = () => 'ED. ' + String(deck.number).padStart(2, '0') + ' · ' + deck.day.slice(5).replace('-', '/');
+const issueName = () => bonusLevel ? 'BONUS LEVEL' : mode === 'custom'
+  ? `CUSTOM · u/${desk?.author ?? 'Reporter'}`
+  : 'ED. ' + String(deck.number).padStart(2, '0') + ' · ' + deck.day.slice(5).replace('-', '/');
 
 function copyPhoto(source: HTMLCanvasElement) {
   const clone = document.createElement('canvas');
@@ -89,12 +128,16 @@ function mark(stageName: Stage) {
   if (stage !== 'active') {
     hidden('lock-label', true);
     hidden('cue', true);
+    hidden('burst-toast', true);
+    hidden('keep-frame', true);
   }
   button('start').disabled = stage === 'loading';
   button('archive-top').disabled = stage === 'loading';
-  for (const id of ['flash', 'flip', 'pause', 'shutter']) button(id).disabled = stage !== 'active';
-  if (lesson) button('flash').disabled = button('flip').disabled = true;
+  button('levels').disabled = stage === 'loading';
+  for (const id of ['flash', 'zoom', 'pause', 'shutter']) button(id).disabled = stage !== 'active';
+  if (lesson) button('flash').disabled = button('zoom').disabled = true;
   button('film').disabled = !prints.length;
+  refreshControls();
 }
 
 function openDialog(title: string) {
@@ -132,15 +175,20 @@ function pause() {
 function refreshControls() {
   button('flash').setAttribute('aria-pressed', String(flash));
   button('flash').setAttribute('aria-label', flash ? 'Disarm flash' : 'Arm flash');
+  button('flash').classList.toggle('dial-need', stage === 'active' && !lesson && assignment?.twist === 'dim' && !flash);
+  button('flash').classList.toggle('dial-warn', stage === 'active' && !lesson && assignment?.twist === 'shy' && flash);
   button('mute').setAttribute('aria-pressed', String(sound.muted));
   button('mute').setAttribute('aria-label', sound.muted ? 'Unmute audio' : 'Mute audio');
-  button('flip').setAttribute('aria-pressed', String(reverse));
+  button('zoom').setAttribute('aria-pressed', String(zoom));
+  button('zoom').setAttribute('aria-label', zoom ? 'Switch to 1× wide lens' : 'Switch to 2× telephoto zoom');
+  button('zoom').classList.toggle('dial-need', stage === 'active' && !lesson && !!assignment?.zoom && !zoom);
 }
 
 function filmStrip() {
+  const total = deck?.shots.length ?? 3;
   const strip = el('mini-slots');
   strip.replaceChildren();
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < total; i++) {
     if (prints[i]) strip.append(copyPhoto(prints[i]));
     else {
       const slot = document.createElement('span');
@@ -148,19 +196,28 @@ function filmStrip() {
       strip.append(slot);
     }
   }
-  set('film-count', prints.length + ' of 3');
+  set('film-count', prints.length + ' of ' + total);
 }
 
 function resetControls() {
   commands = [];
+  bestFrame = undefined;
   tick = 0;
   aim = 0;
+  aimY = 0;
   flash = false;
-  reverse = false;
-  activeKey = '';
+  zoom = false;
+  framesLeft = maxFrames;
+  cooldownUntil = 0;
+  toastUntil = 0;
+  offscreenSince = undefined;
+  heldKeys.clear();
   drag = undefined;
   previousTime = 0;
   carry = 0;
+  hidden('burst-toast', true);
+  hidden('keep-frame', true);
+  set('burst-left', lesson ? 'PRACTICE' : framesLeft + ' FRAMES');
   refreshControls();
 }
 
@@ -171,35 +228,41 @@ function render() {
   lastFrame = frame;
   camera.dataset.tick = String(frame.tick);
   camera.dataset.pan = String(frame.pan);
-  camera.dataset.reverse = String(frame.reverse);
+  camera.dataset.panY = String(frame.panY);
+  camera.dataset.zoom = String(frame.zoom);
   camera.dataset.locked = String(frame.lock);
   const remainder = Math.max(0, (assignment.duration - frame.tick) / fps);
   set('timer', lesson ? 'Untimed' : '0:' + remainder.toFixed(1).padStart(4, '0'));
   el('timer').classList.toggle('urgent', remainder <= 3);
 
-  const focus = targetX(frame);
-  const box = el('focus');
-  box.style.left = clamp(50 + (focus - width / 2) / width * 100 * (frame.close ? 0.86 : 0.55), 12, 88) + '%';
   hidden('lock-label', stage !== 'active' || !frame.lock);
   hidden('timing-track', lesson);
   if (stage === 'active' && frame.lock) {
     const window = assignment.windows.find(([lo, hi]) => frame.tick >= lo && frame.tick < hi)!;
     const phase = (frame.tick - window[0]) / (window[1] - window[0]);
     el('timing-needle').style.left = (phase * 100) + '%';
-    set('lock-text', lesson ? 'Shoot now' : Math.abs(phase - .5) <= .09 ? 'Peak moment' : 'Focus locked');
+    set('lock-text', lesson ? 'Shoot now' : Math.abs(phase - .5) <= .10 ? 'Peak moment' : 'Focus locked');
   }
   if (stage === 'active' && frame.lock && !wasLocked) {
     sound.play('lock');
     set('announcement', 'Focus locked');
   }
-  set('lens-label', frame.reverse ? 'REV' : 'FWD');
-  const cue = assignment.reverse !== frame.reverse ? '↻ Flip lens' :
-    assignment.twist === 'dim' && !frame.flash ? 'ϟ Flash needed' :
-    frame.duck ? 'Disarm flash' : frame.blocked ? 'Passing guest' :
-    !frame.close ? (focus < width / 2 ? '← Pan left' : 'Pan right →') :
-    frame.act ? '' : 'Wait for the tell';
+  set('lens-label', frame.zoom ? '2× TELE' : '1× WIDE');
+
+  const x = targetX(frame), y = targetY(frame);
+  const edge = x < 0 ? '←' : x > width ? '→' : y < 0 ? '↑' : y > height ? '↓' : '';
+  offscreenSince = edge ? offscreenSince ?? frame.tick : undefined;
+  const cue = frame.lock ? '' :
+    assignment.twist === 'dim' && !frame.flash ? 'Low light · Arm flash' :
+    assignment.twist === 'shy' && frame.flash ? 'Camera-shy · Turn flash off' :
+    assignment.zoom && !frame.zoom ? 'Small clue · Switch to 2× zoom' :
+    offscreenSince !== undefined && frame.tick - offscreenSince >= 3 * fps ? edge : '';
   set('cue', cue);
   hidden('cue', stage !== 'active' || !cue);
+  if (toastUntil && frame.tick > toastUntil) {
+    toastUntil = 0;
+    hidden('burst-toast', true);
+  }
 }
 
 function ready() {
@@ -210,16 +273,25 @@ function ready() {
   const index = shots.length;
   assignment = deck.shots[index];
   advanceCamera = createCamera(assignment);
-  hidden('lesson', index !== 0 || !firstUse || !!run);
+  hidden('lesson', index !== 0 || !!run || !!bonusLevel);
   hidden('finish-lesson', true);
-  set('shot-number', 'Assignment 0' + (index + 1) + ' / 03');
+  const total = deck.shots.length;
+  set('shot-number', 'Assignment 0' + (index + 1) + ' / 0' + total);
   set('assignment', gags[assignment.gag].target);
   set('venue', venues[deck.venue]);
-  set('mode-label', mode === 'archive' ? 'Archive practice' : mode === 'practice' ? 'Unranked practice' : 'Today’s roll');
-  set('ready-title', index === 0 ? 'On assignment' : ['','The headline','After dark'][index]);
-  set('ready-instructions', ['Drag to follow the action. Shoot as the timing needle crosses center. Your best photo could make tomorrow’s front page.', 'Follow the cue and watch for passing guests.',
-    'Flip to the reverse lens. Watch for the tell.'][index]);
-  set('start', index === 0 ? 'Start roll' : 'Open shutter');
+  const ruleKey: LensRule = mode === 'custom' && desk?.custom ? desk.custom.lens : deck.bonusLens;
+  const rule = lensRuleInfo[ruleKey];
+  const baseLabel = mode === 'custom' ? `Staged by u/${desk?.author ?? 'Reporter'}` : mode === 'archive' ? 'Archive practice' : mode === 'practice' ? 'Unranked practice' : 'Today’s roll';
+  set('mode-label', bonusLevel ? 'Bonus level · Unranked' : `${baseLabel} · ★ ${rule.label}`);
+  set('ready-title', bonusLevel?.title ?? (assignment.zoom ? 'Tight close-up' : assignment.twist === 'dim' ? 'After dark' : 'On assignment'));
+  set('ready-instructions', bonusLevel?.tip ?? (assignment.twist === 'dim'
+    ? 'Dark venue! Tap Flash [F] first, follow the arrow to frame the suspect, and shoot on green.'
+    : assignment.zoom && assignment.twist === 'shy'
+      ? 'Far & camera-shy! Turn 2× Zoom [Z] ON, keep Flash [F] OFF, and shoot on green.'
+      : assignment.zoom
+        ? 'Small clue! Turn 2× Zoom [Z] ON, drag suspect into the box, and shoot on green.'
+        : 'Follow the arrow, center the box on the suspect, and shoot (Space / Shutter) on green.'));
+  set('start', bonusLevel ? 'Start level' : index === 0 ? 'Start roll' : 'Open shutter');
   mark('ready');
   render();
   button('start').focus({ preventScroll: true });
@@ -228,27 +300,27 @@ function ready() {
 function startLesson() {
   lesson = true;
   resetControls();
-  // Keep the first scene's framing mechanic in focus for as long as the learner needs.
-  assignment = { ...deck.shots[0], twist: 'clear', reverse: false, duration: Infinity, windows: [[0, Infinity], [Infinity, Infinity]] };
+  assignment = { ...deck.shots[0], center: 310, centerAlt: 310, yOffset: -20, twist: 'clear', zoom: false, duration: Infinity, windows: [[0, Infinity], [Infinity, Infinity]] };
   advanceCamera = createCamera(assignment);
   set('shot-number', 'Practice exposure');
-  set('assignment', 'Center the clue and take a photo');
+  set('assignment', 'Frame the clue and shoot');
   sound.unlock();
   mark('active');
   render();
   button('shutter').focus({ preventScroll: true });
 }
 
-async function prepare(day: string, newMode: Mode, previous?: Run) {
+async function prepare(day: string, newMode: Mode, previous?: Run, level?: BonusLevel) {
   mark('loading');
   blocked = true;
   set('start', 'Loading viewfinder…');
   hidden('lesson', true);
   try {
-    const next = edition(day);
+    const next = level ? bonusEdition(level) : edition(day);
     const count = Math.min(next.shots.length, (previous?.shots.length ?? 0) + 1);
     const loaded = await loadArt(next, Array.from({ length: count }, (_, index) => index));
     mode = newMode;
+    bonusLevel = level;
     deck = next;
     art = loaded;
     run = previous;
@@ -258,14 +330,14 @@ async function prepare(day: string, newMode: Mode, previous?: Run) {
     shots = previous?.shots.slice() ?? [];
     prints = shots.map((shot, i) => reprint(deck, i, shot, art));
     set('issue', issueName());
-    if (shots.length === 3) showResult();
+    if (shots.length === deck.shots.length) showResult();
     else ready();
   } catch (error) {
     mark('ready');
     set('ready-title', 'Viewfinder unavailable');
     set('ready-instructions', errorMessage(error));
     set('start', 'Retry loading');
-    button('start').onclick = () => { button('start').onclick = null; void prepare(day, newMode, previous); };
+    button('start').onclick = () => { button('start').onclick = null; void prepare(day, newMode, previous, level); };
   } finally {
     blocked = false;
   }
@@ -301,14 +373,16 @@ function control(kind: InputKind, value: number) {
   else if (lesson || commands.length < 288) commands.push([at, kind, value]);
 }
 
-function panTo(value: number) {
-  const next = clamp(Math.round(value), -1000, 1000);
-  if (next !== aim) { aim = next; control('pan', aim); }
+function panTo(xValue: number, yValue = aimY) {
+  const nextX = clamp(Math.round(xValue), -1000, 1000);
+  const nextY = clamp(Math.round(yValue), -280, 280);
+  if (nextX !== aim) { aim = nextX; control('pan', aim); }
+  if (nextY !== aimY) { aimY = nextY; control('panY', aimY); }
 }
 
 function releasePan() {
-  if (activeKey) activeKey = '';
-  if (stage === 'active') panTo(lastFrame.pan);
+  heldKeys.clear();
+  if (stage === 'active') panTo(lastFrame.pan, lastFrame.panY);
 }
 
 function toggleFlash() {
@@ -316,50 +390,70 @@ function toggleFlash() {
   meaningful();
   flash = !flash;
   control('flash', Number(flash));
+  sound.play('wind');
   refreshControls();
 }
 
-function toggleLens() {
+function toggleZoom() {
   if (stage !== 'active' || modal.open || lesson) return;
   meaningful();
-  reverse = !reverse;
-  control('flip', Number(reverse));
-  sound.play('flip');
+  zoom = !zoom;
+  control('zoom', Number(zoom));
+  sound.play('zoom');
   refreshControls();
 }
 
-function take(timeout = false) {
-  if (stage !== 'active' || modal.open || document.hidden) return;
-  const exposure: Exposure = { tick: lastFrame.tick, commands: commands.filter(([t]) => t <= lastFrame.tick), ...(timeout && { timeout: true }) };
-  // Render the same moment at print quality before copying the viewfinder.
-  paint(world, art, deck, assignment, lastFrame);
-  const paper = copyPhoto(world);
-  if (!lesson) {
-    shots.push(exposure);
-    prints.push(paper);
+function shortBurstNote(result: ShotResult) {
+  switch (result.reason) {
+    case 'tell': return 'Sneak peek! Wait a beat for the grab';
+    case 'early': return 'Too early — watch for the "!" tell';
+    case 'blocked': return 'Photobombed! Shoot the clear gap';
+    case 'dim': return 'Too dark! Arm Flash (F)';
+    case 'shy': return 'Suspect ducked! Disarm Flash (F)';
+    case 'zoom': return 'Too wide! Tap 2× Zoom (Z)';
+    case 'focus': return 'Center on the suspect until green lock';
+    case 'caught': return 'Try again at peak';
+    default: return 'Missed!';
   }
+}
+
+async function prepareCustom(spec: CustomScoop) {
+  mark('loading');
+  blocked = true;
+  set('start', 'Loading staged scoop…');
+  hidden('lesson', true);
+  try {
+    const next = customEdition(spec);
+    const loaded = await loadArt(next, [0]);
+    mode = 'custom';
+    deck = next;
+    art = loaded;
+    run = undefined;
+    standing = undefined;
+    saveMessage = '';
+    acknowledged = false;
+    shots = [];
+    prints = [];
+    set('issue', issueName());
+    ready();
+  } catch (error) {
+    mark('ready');
+    set('ready-title', 'Scoop unavailable');
+    set('ready-instructions', errorMessage(error));
+  } finally {
+    blocked = false;
+  }
+}
+
+function finalizeAssignment(best: SnapCandidate, timeout: boolean) {
+  shots.push(best.exposure);
+  prints.push(best.paper);
   mark('print');
-  const bloom = camera.querySelector('.shutter-bloom')!;
-  bloom.classList.remove('fired');
-  void (bloom as HTMLElement).offsetHeight;
-  if (!timeout) bloom.classList.add('fired');
-  sound.play(timeout ? 'print' : 'shutter');
-  el('developing').replaceChildren(copyPhoto(paper));
-  if (lesson) {
-    const delta = lastFrame.target - lastFrame.pan;
-    const caught = lastFrame.lock;
-    set('print-caption', caught ? 'You caught it. On the daily roll, shoot when the timing needle crosses the middle.' :
-      Math.abs(delta) > 86 ? 'The clue is ' + (delta < 0 ? 'left' : 'right') + ' of center. Pan toward it and wait for “Shoot now.”' :
-        'The clue is centered. Give the camera a moment to lock before shooting.');
-    set('advance', caught ? 'Back to today’s roll' : 'Try the practice shot again');
-    hidden('finish-lesson', caught);
-    button('advance').onclick = caught ? ready : startLesson;
-    button('advance').focus({ preventScroll: true });
-    return;
-  }
-  set('print-caption', caption(assignment, evaluate(assignment, exposure)));
-  if (shots.length < 3) void loadArt(deck, shots.length).catch(() => undefined);
-  set('advance', shots.length === 3 ? 'See contact sheet →' : 'Next assignment →');
+  sound.play(timeout ? 'print' : best.result.reason === 'caught' ? 'scoop' : 'print');
+  el('developing').replaceChildren(copyPhoto(best.paper));
+  set('print-caption', best.result.score + ' PTS · ' + caption(assignment, best.result));
+  if (shots.length < deck.shots.length) void loadArt(deck, shots.length).catch(() => undefined);
+  set('advance', shots.length === deck.shots.length ? 'See contact sheet →' : 'Next assignment →');
   filmStrip();
   button('advance').focus({ preventScroll: true });
   if (mode === 'official' && run) {
@@ -368,6 +462,64 @@ function take(timeout = false) {
     writeLocal(deskKey, { ...desk, run });
     void save();
   }
+}
+
+function take(timeout = false) {
+  if (stage !== 'active' || modal.open || document.hidden) return;
+  if (!timeout && !lesson && tick < cooldownUntil) return;
+  if (timeout && bestFrame) {
+    finalizeAssignment(bestFrame, true);
+    return;
+  }
+
+  const exposure: Exposure = {
+    tick: lastFrame.tick,
+    commands: commands.filter(([t]) => t <= lastFrame.tick),
+    ...(timeout && { timeout: true }),
+  };
+
+  paint(world, art, deck, assignment, lastFrame);
+  const paper = copyPhoto(world);
+
+  const bloom = camera.querySelector('.shutter-bloom')!;
+  bloom.classList.remove('fired');
+  void (bloom as HTMLElement).offsetHeight;
+  if (!timeout) bloom.classList.add('fired');
+
+  if (lesson) {
+    mark('print');
+    sound.play('shutter');
+    el('developing').replaceChildren(copyPhoto(paper));
+    const dx = lastFrame.target - lastFrame.pan;
+    const dy = lastFrame.targetY - lastFrame.panY;
+    const caught = lastFrame.lock;
+    set('print-caption', caught ? 'Sharp shot! On the daily roll, shoot when the timing needle crosses the center.' :
+      Math.hypot(dx, dy) > 132 ? 'The clue is ' + (Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'higher' : 'lower')) + ' of center. Drag it into the box.' :
+        'Almost locked. Hold steady until the box turns green.');
+    set('advance', caught ? 'Back to today’s roll' : 'Try the practice shot again');
+    hidden('finish-lesson', caught);
+    button('advance').onclick = caught ? ready : startLesson;
+    button('advance').focus({ preventScroll: true });
+    return;
+  }
+
+  const result = evaluate(assignment, exposure);
+  if (!bestFrame || result.score > bestFrame.result.score) bestFrame = { exposure, paper, result };
+  framesLeft--;
+  cooldownUntil = tick + 12;
+  set('burst-left', framesLeft + (framesLeft === 1 ? ' FRAME' : ' FRAMES'));
+
+  if (timeout || result.score === 100 || framesLeft <= 0) {
+    finalizeAssignment(bestFrame, timeout);
+    return;
+  }
+
+  sound.play('shutter');
+  set('burst-toast', shortBurstNote(result) + ' · ' + framesLeft + ' left');
+  hidden('burst-toast', false);
+  toastUntil = tick + 135;
+  set('keep-frame', 'Keep best · ' + bestFrame.result.score + ' pts');
+  hidden('keep-frame', false);
 }
 
 function save() {
@@ -405,6 +557,13 @@ function save() {
       if (mode === 'official' && run?.id === pending.id) {
         saveMessage = error instanceof RequestError ? error.message : 'Roll stored on this device. It will retry when you reconnect.';
       }
+      const transient = error instanceof TypeError || (error instanceof RequestError && error.status >= 500);
+      if (transient && retryTimer === undefined) {
+        retryTimer = window.setTimeout(() => {
+          retryTimer = undefined;
+          if (!document.hidden && desk?.identity) void save();
+        }, 1_400);
+      }
     } finally {
       saving = undefined;
       if (stage === 'result') resultStatus();
@@ -420,6 +579,11 @@ function resultStatus() {
   set('streak', String(desk.streak) + (desk.streak === 1 ? ' day' : ' days'));
   set('save-state', saveMessage || (mode === 'official' && !acknowledged ? 'Saving your roll…' : ''));
   button('publish').disabled = mode !== 'official' || !acknowledged;
+  hidden('publish', !!bonusLevel);
+  hidden('next-level', !bonusLevel || bonusLevel === bonusLevels.at(-1));
+  set('practice', bonusLevel ? 'Retry level' : 'Practice');
+  hidden('browse-scoops', !(mode === 'official' && run?.share && (desk?.threadUrl || isLocal())));
+  hidden('stage-scoop', !(desk?.signedIn && (mode === 'official' || mode === 'practice' || mode === 'custom')));
   if (run?.share && mode === 'official') set('publish', 'Open published scoop');
   else if (mode !== 'official') set('publish', 'Scoop publishing is for daily rolls');
   else set('publish', 'Publish Scoop to Comments');
@@ -442,10 +606,20 @@ function select(index: number) {
 
 function showResult() {
   mark('result');
+  const maxScore = deck.shots.length * 100;
   const total = shots.reduce((score, shot, i) => score + evaluate(deck.shots[i], shot).score, 0);
-  set('result-mode', mode === 'official' ? 'The evening edition' : mode === 'archive' ? 'Archive practice' : 'Unranked practice');
+  const scaled = maxScore === 300 ? total : total * 3;
+  const ruleKey: LensRule = bonusLevel?.scoop.lens ?? (mode === 'custom' && desk?.custom ? desk.custom.lens : deck.bonusLens);
+  const lensStatus = evaluateLensRule(ruleKey, deck, shots);
+  set('result-mode', bonusLevel?.title ?? (mode === 'custom' ? `Custom Scoop · u/${desk?.author ?? 'Reporter'}` : mode === 'official' ? 'The evening edition' : mode === 'archive' ? 'Archive practice' : 'Unranked practice'));
   set('result-score', String(total));
-  set('grade', grade(total));
+  set('result-max', '/' + maxScore);
+  set('grade', grade(scaled));
+  hidden('lens-badge', !!bonusLevel && ruleKey === 'any');
+  el('lens-badge').classList.toggle('earned', lensStatus.earned);
+  set('lens-badge', lensStatus.earned
+    ? `★ Lens Objective Earned: ${lensStatus.label} (${lensStatus.desc})`
+    : `Lens Objective: ${lensStatus.label} — ${lensStatus.desc}`);
   const frames = el('frames');
   frames.replaceChildren();
   prints.forEach((paper, i) => {
@@ -494,6 +668,22 @@ function showFilm(selected = false) {
     dialogueText(area, 'The assignment clock is paused while you inspect the film.');
   }
   dialogAction(area, selected ? 'Back to contact sheet' : 'Back to viewfinder', () => modal.close());
+}
+
+function openLevels() {
+  if (!desk) return;
+  const area = openDialog('Bonus levels');
+  dialogueText(area, 'Ten one-shot assignments. Play in any order and keep your best frame.');
+  for (const [index, level] of bonusLevels.entries()) {
+    const row = document.createElement('div');
+    row.className = 'dialog-row';
+    const play = dialogAction(row, `${index + 1}. ${level.title}`, () => {
+      modal.close();
+      void prepare(desk.edition.day, 'practice', undefined, level);
+    });
+    play.className = 'text-button';
+    area.append(row);
+  }
 }
 
 function archive() {
@@ -610,6 +800,67 @@ async function publish() {
   });
 }
 
+async function browseScoops() {
+  const area = openDialog(`Edition ${deck.number} scoops · ${deck.day}`);
+  const loading = dialogueText(area, 'Loading today’s filed scoops…');
+  try {
+    const data = await request<ScoopsResponse>('scoops?day=' + encodeURIComponent(deck.day));
+    loading.remove();
+    if (!data.scoops.length) {
+      dialogueText(area, `No scoops filed yet for Edition ${data.edition}. Publish yours above to start today’s voting!`);
+    } else {
+      dialogueText(area, 'Tap any scoop to jump straight to its Reddit comment and upvote — top-voted photo wins tomorrow’s Front Page!');
+      for (const s of data.scoops) {
+        const row = document.createElement('div');
+        row.className = 'dialog-row scoop-row';
+        const info = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = s.headline;
+        const meta = document.createElement('div');
+        meta.textContent = `u/${s.username} · Shot ${s.shot + 1} (${s.score}/100) · ${s.votes} vote${s.votes === 1 ? '' : 's'}`;
+        info.append(title, meta);
+
+        const open = document.createElement('a');
+        open.className = 'text-button';
+        open.textContent = 'Upvote on comment →';
+        open.href = s.url;
+        if (isLocal()) {
+          open.target = '_blank';
+          open.rel = 'noreferrer';
+        } else {
+          open.onclick = (event) => {
+            event.preventDefault();
+            const url = new URL(s.url, 'https://www.reddit.com');
+            if (url.origin === 'https://www.reddit.com') navigateTo(url.href);
+          };
+        }
+        row.append(info, open);
+        area.append(row);
+      }
+    }
+    const fallbackUrl = data.threadUrl ?? desk?.threadUrl;
+    if (fallbackUrl) {
+      const thread = document.createElement('a');
+      thread.className = 'text-button';
+      thread.textContent = 'Open hub thread';
+      thread.href = fallbackUrl;
+      if (isLocal()) {
+        thread.target = '_blank';
+        thread.rel = 'noreferrer';
+      } else {
+        thread.onclick = (event) => {
+          event.preventDefault();
+          const url = new URL(fallbackUrl, 'https://www.reddit.com');
+          if (url.origin === 'https://www.reddit.com') navigateTo(url.href);
+        };
+      }
+      area.append(thread);
+    }
+  } catch (error) {
+    loading.textContent = errorMessage(error);
+  }
+}
+
 async function join() {
   if (joined) return;
   const subreddit = desk.subreddit.replace(/^r\//, '');
@@ -632,9 +883,69 @@ async function joinConfirmed() {
   } catch (error) { saveMessage = errorMessage(error); resultStatus(); }
 }
 
+async function stageScoop() {
+  const area = openDialog('Stage a 1-Shot Scoop Challenge');
+  dialogueText(area, 'Pick a venue, suspect gag, and lens rule to post a playable 1-shot challenge without touching today’s Front Page hub.');
+  const field = (labelText: string, items: string[], initial = 0) => {
+    const lbl = document.createElement('label');
+    lbl.className = 'headline-field';
+    lbl.textContent = labelText;
+    const sel = document.createElement('select');
+    items.forEach((text, i) => sel.add(new Option(text, String(i))));
+    sel.selectedIndex = initial;
+    lbl.append(sel);
+    return { lbl, sel };
+  };
+  const vField = field('Venue', [...venues], deck.venue);
+  const gField = field('Suspect Gag', gags.map((g) => g.headline + ' · ' + g.target), deck.shots[favorite]?.gag ?? 0);
+  const lField = document.createElement('label');
+  lField.className = 'headline-field';
+  lField.textContent = 'Lens Rule';
+  const lSel = document.createElement('select');
+  (['telephoto', 'stealth', 'quick-snap', 'any'] as LensRule[]).forEach((k) => {
+    lSel.add(new Option(`${lensRuleInfo[k].label} — ${lensRuleInfo[k].desc}`, k));
+  });
+  lField.append(lSel);
+  const status = dialogueText(area, '');
+  status.className = 'small';
+  area.append(vField.lbl, gField.lbl, lField);
+  const submit = dialogAction(area, 'Publish Challenge Post', async () => {
+    submit.disabled = true;
+    status.textContent = 'Posting challenge…';
+    try {
+      const spec = parseCustomScoop({
+        venue: Number(vField.sel.value),
+        gag: Number(gField.sel.value),
+        lens: lSel.value as LensRule,
+      });
+      if (!spec) throw new Error('Invalid scoop setup.');
+      const res = await request<Published>('custom', spec);
+      status.replaceChildren();
+      const link = document.createElement('a');
+      link.className = 'text-button';
+      link.textContent = 'Challenge posted! Open staged post →';
+      link.href = res.url;
+      if (isLocal()) {
+        link.target = '_blank';
+        link.rel = 'noreferrer';
+      } else {
+        link.onclick = (event) => {
+          event.preventDefault();
+          const url = new URL(res.url, 'https://www.reddit.com');
+          if (url.origin === 'https://www.reddit.com') navigateTo(url.href);
+        };
+      }
+      status.append(link);
+    } catch (error) {
+      status.textContent = errorMessage(error);
+      submit.disabled = false;
+    }
+  });
+}
+
 async function nextAssignment() {
   sound.unlock();
-  if (shots.length === 3) {
+  if (shots.length === deck.shots.length) {
     showResult();
     return;
   }
@@ -659,16 +970,27 @@ button('lesson').onclick = startLesson;
 button('finish-lesson').onclick = ready;
 button('advance').onclick = nextAssignment;
 button('shutter').onclick = () => { meaningful(); take(); };
+button('keep-frame').onclick = () => {
+  if (stage === 'active' && bestFrame) finalizeAssignment(bestFrame, false);
+};
 button('flash').onclick = toggleFlash;
-button('flip').onclick = toggleLens;
+button('zoom').onclick = toggleZoom;
 button('mute').onclick = () => { sound.setMuted(!sound.muted); refreshControls(); };
 button('pause').onclick = pause;
 button('film').onclick = () => showFilm();
 button('inspect-favorite').onclick = () => showFilm(true);
 button('archive-top').onclick = archive;
-button('practice').onclick = () => void prepare(desk.edition.day, 'practice');
+button('levels').onclick = openLevels;
+button('practice').onclick = () => void prepare(desk.edition.day, 'practice', undefined, bonusLevel);
+button('next-level').onclick = () => {
+  if (!bonusLevel) return;
+  const next = bonusLevels[bonusLevels.indexOf(bonusLevel) + 1];
+  if (next) void prepare(desk.edition.day, 'practice', undefined, next);
+};
 button('board').onclick = () => void leaderboard();
 button('publish').onclick = () => void publish();
+button('browse-scoops').onclick = () => void browseScoops();
+button('stage-scoop').onclick = () => void stageScoop();
 button('join').onclick = () => void join();
 button('close-dialog').onclick = () => { sound.unlock(); modal.close(); };
 modal.addEventListener('close', syncAnimation);
@@ -676,17 +998,31 @@ modal.addEventListener('close', syncAnimation);
 aperture.addEventListener('pointerdown', (e) => {
   if (stage !== 'active' || (e.target as HTMLElement).closest('button') || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
   meaningful();
-  drag = { id: e.pointerId, x: e.clientX, aim: lastFrame.pan };
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, aimX: lastFrame.pan, aimY: lastFrame.panY };
   aperture.setPointerCapture(e.pointerId);
 });
 aperture.addEventListener('pointermove', (e) => {
   if (drag?.id !== e.pointerId) return;
-  const distance = (e.clientX - drag.x) / world.getBoundingClientRect().width;
-  panTo(drag.aim - distance * 1263 * (reverse ? -1 : 1));
+  const rect = world.getBoundingClientRect();
+  const sensitivity = 1263 / (zoom ? 1.52 : 1);
+  const dx = (e.clientX - drag.x) / rect.width;
+  const dy = (e.clientY - drag.y) / rect.height;
+  panTo(drag.aimX - dx * sensitivity, drag.aimY - dy * sensitivity * 0.72);
 });
 for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) aperture.addEventListener(name, (e) => {
   if (drag?.id === (e as PointerEvent).pointerId) drag = undefined;
 });
+
+function syncKeyboardPan() {
+  if (stage !== 'active') return;
+  const left = heldKeys.has('ArrowLeft') || heldKeys.has('KeyA');
+  const right = heldKeys.has('ArrowRight') || heldKeys.has('KeyD');
+  const up = heldKeys.has('ArrowUp') || heldKeys.has('KeyW');
+  const down = heldKeys.has('ArrowDown') || heldKeys.has('KeyS');
+  const targetAimX = left === right ? lastFrame.pan : left ? -1000 : 1000;
+  const targetAimY = up === down ? lastFrame.panY : up ? -280 : 280;
+  panTo(targetAimX, targetAimY);
+}
 
 document.addEventListener('keydown', (e) => {
   if (stage !== 'active' || modal.open || e.ctrlKey || e.altKey || e.metaKey) return;
@@ -695,16 +1031,19 @@ document.addEventListener('keydown', (e) => {
     if (!e.repeat) { meaningful(); take(); }
   } else if (e.code === 'KeyF') {
     if (!e.repeat) toggleFlash();
-  } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+  } else if (e.code === 'KeyZ' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+    if (!e.repeat) toggleZoom();
+  } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(e.code)) {
     e.preventDefault();
     if (e.repeat) return;
     meaningful();
-    activeKey = e.code;
-    const dir = e.code === 'ArrowLeft' ? -1 : 1;
-    panTo(dir * (reverse ? -1000 : 1000));
+    heldKeys.add(e.code);
+    syncKeyboardPan();
   } else if (e.code === 'Escape') pause();
 });
-document.addEventListener('keyup', (e) => { if (e.code === activeKey) releasePan(); });
+document.addEventListener('keyup', (e) => {
+  if (heldKeys.delete(e.code)) syncKeyboardPan();
+});
 document.addEventListener('visibilitychange', () => {
   previousTime = 0;
   if (document.hidden) {
@@ -748,6 +1087,10 @@ function frame(now: number) {
 async function init() {
   try {
     desk = await loadDesk();
+    if (desk.custom) {
+      await prepareCustom(desk.custom);
+      return;
+    }
     const outbox = desk.identity ? readLocal<Run>(dayKey(desk.edition.day)) : undefined;
     let previous = desk.run;
     const recover = outbox && previous?.id === outbox.id && previous.shots.length < outbox.shots.length;

@@ -3,7 +3,7 @@
   "name": "flash-mob-daily",
   "permissions": {
     "redis": true,
-    "reddit": { "enable": true, "scope": "user", "asUser": ["SUBSCRIBE_TO_SUBREDDIT"] }
+    "reddit": { "enable": true, "scope": "user", "asUser": ["SUBMIT_POST", "SUBMIT_COMMENT", "SUBSCRIBE_TO_SUBREDDIT"] }
   },
   "post": {
     "dir": "dist/client",
