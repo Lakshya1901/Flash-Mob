@@ -1,6 +1,9 @@
 # Flash Mob
 
-Flash Mob is a daily photography game for Reddit. Drag the viewfinder to follow a suspect, then press the shutter when the focus locks. Three photos make a contact sheet. Sign in on Reddit to enter one ranked roll per UTC day and publish a selected photo as a spoiler-wrapped comment.
+Flash Mob is a daily photography game for Reddit, built with Devvit Web for the Reddit Devpost hackathon. Drag the viewfinder to follow a suspect, then press the shutter when the focus locks. Three photos make a contact sheet. Sign in on Reddit to enter one ranked roll per UTC day and publish a selected photo as a spoiler-wrapped comment.
+
+[![Play on Reddit](https://img.shields.io/badge/Play_on_Reddit-FF4500?style=for-the-badge&logo=reddit&logoColor=white)](https://www.reddit.com/r/LakshyaDevvitLab/comments/1yg4z4b/flash_mob_the_daily_photo_desk/)
+[![Watch Demo on YouTube](https://img.shields.io/badge/Watch_Demo_on_YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/watch?v=437Xm0DaXWo)
 
 ## Run locally
 
